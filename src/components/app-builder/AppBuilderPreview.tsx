@@ -240,6 +240,7 @@ function PreviewFrame(props: PreviewFrameProps) {
           src={url}
           className="h-full w-full border-0"
           sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
+          allow="clipboard-write"
           title="App Preview"
           onLoad={handleIframeLoad}
         />
