@@ -84,7 +84,7 @@ describe('generateBaseConfig', () => {
     expect(config.gateway.port).toBe(3001);
     expect(config.gateway.mode).toBe('local');
     expect(config.gateway.bind).toBe('loopback');
-    expect(config.gateway.auth.token).toBe('test-gw-token');
+    expect(config.gateway.auth.token).toBe('${OPENCLAW_GATEWAY_TOKEN}');
     expect(config.gateway.controlUi.allowInsecureAuth).toBe(true);
 
     // No kilocode provider entry in production — built-in provider takes over
@@ -317,7 +317,7 @@ describe('generateBaseConfig', () => {
     const env = { ...minimalEnv(), TELEGRAM_BOT_TOKEN: 'tg-token-123' };
     const config = generateBaseConfig(env, '/tmp/openclaw.json', deps);
 
-    expect(config.channels.telegram.botToken).toBe('tg-token-123');
+    expect(config.channels.telegram.botToken).toBe('${TELEGRAM_BOT_TOKEN}');
     expect(config.channels.telegram.enabled).toBe(true);
     expect(config.channels.telegram.dmPolicy).toBe('pairing');
     expect(config.plugins.entries.telegram.enabled).toBe(true);
@@ -339,7 +339,7 @@ describe('generateBaseConfig', () => {
     const env = { ...minimalEnv(), TELEGRAM_BOT_TOKEN: 'tg-token-new' };
     const config = generateBaseConfig(env, '/tmp/openclaw.json', deps);
 
-    expect(config.channels.telegram.botToken).toBe('tg-token-new');
+    expect(config.channels.telegram.botToken).toBe('${TELEGRAM_BOT_TOKEN}');
     expect(config.channels.telegram.enabled).toBe(true);
     expect(config.channels.telegram.groupPolicy).toBe('restricted');
     expect(config.channels.telegram.customField).toBe('user-value');
@@ -363,7 +363,7 @@ describe('generateBaseConfig', () => {
     const env = { ...minimalEnv(), DISCORD_BOT_TOKEN: 'dc-token-456' };
     const config = generateBaseConfig(env, '/tmp/openclaw.json', deps);
 
-    expect(config.channels.discord.token).toBe('dc-token-456');
+    expect(config.channels.discord.token).toBe('${DISCORD_BOT_TOKEN}');
     expect(config.channels.discord.enabled).toBe(true);
     expect(config.channels.discord.dm.policy).toBe('pairing');
     expect(config.plugins.entries.discord.enabled).toBe(true);
@@ -384,7 +384,7 @@ describe('generateBaseConfig', () => {
     const env = { ...minimalEnv(), DISCORD_BOT_TOKEN: 'dc-token-new' };
     const config = generateBaseConfig(env, '/tmp/openclaw.json', deps);
 
-    expect(config.channels.discord.token).toBe('dc-token-new');
+    expect(config.channels.discord.token).toBe('${DISCORD_BOT_TOKEN}');
     expect(config.channels.discord.enabled).toBe(true);
     expect(config.channels.discord.guilds).toEqual({ '123456': { name: 'My Server' } });
   });
@@ -398,8 +398,8 @@ describe('generateBaseConfig', () => {
     };
     const config = generateBaseConfig(env, '/tmp/openclaw.json', deps);
 
-    expect(config.channels.slack.botToken).toBe('slack-bot');
-    expect(config.channels.slack.appToken).toBe('slack-app');
+    expect(config.channels.slack.botToken).toBe('${SLACK_BOT_TOKEN}');
+    expect(config.channels.slack.appToken).toBe('${SLACK_APP_TOKEN}');
     expect(config.channels.slack.enabled).toBe(true);
     expect(config.plugins.entries.slack.enabled).toBe(true);
   });
@@ -424,8 +424,8 @@ describe('generateBaseConfig', () => {
     };
     const config = generateBaseConfig(env, '/tmp/openclaw.json', deps);
 
-    expect(config.channels.slack.botToken).toBe('slack-bot-new');
-    expect(config.channels.slack.appToken).toBe('slack-app-new');
+    expect(config.channels.slack.botToken).toBe('${SLACK_BOT_TOKEN}');
+    expect(config.channels.slack.appToken).toBe('${SLACK_APP_TOKEN}');
     expect(config.channels.slack.enabled).toBe(true);
     expect(config.channels.slack.slashCommands).toEqual(['/deploy', '/status']);
     expect(config.channels.slack.customField).toBe('preserved');
@@ -451,9 +451,9 @@ describe('generateBaseConfig', () => {
     };
     const config = generateBaseConfig(env, '/tmp/openclaw.json', deps);
 
-    expect(config.channels.streamchat.apiKey).toBe('sc-api-key');
-    expect(config.channels.streamchat.botUserId).toBe('bot-sandbox-abc');
-    expect(config.channels.streamchat.botUserToken).toBe('sc-bot-token');
+    expect(config.channels.streamchat.apiKey).toBe('${STREAM_CHAT_API_KEY}');
+    expect(config.channels.streamchat.botUserId).toBe('${STREAM_CHAT_BOT_USER_ID}');
+    expect(config.channels.streamchat.botUserToken).toBe('${STREAM_CHAT_BOT_USER_TOKEN}');
     expect(config.channels.streamchat.botUserName).toBe('KiloClaw');
     expect(config.channels.streamchat.enabled).toBe(true);
     expect(config.plugins.entries.streamchat.enabled).toBe(true);
@@ -546,7 +546,7 @@ describe('generateBaseConfig', () => {
     const config = generateBaseConfig(env, '/tmp/openclaw.json', deps);
 
     expect(config.hooks.enabled).toBe(true);
-    expect(config.hooks.token).toBe('test-hooks-token');
+    expect(config.hooks.token).toBe('${KILOCLAW_HOOKS_TOKEN}');
     expect(config.hooks.presets).toContain('gmail');
   });
 
@@ -566,7 +566,7 @@ describe('generateBaseConfig', () => {
     const config = generateBaseConfig(env, '/tmp/openclaw.json', deps);
 
     expect(config.hooks.presets).toEqual(['gmail']);
-    expect(config.hooks.token).toBe('new-token');
+    expect(config.hooks.token).toBe('${KILOCLAW_HOOKS_TOKEN}');
   });
 
   it('reads exec security and ask from env vars', () => {
@@ -606,8 +606,8 @@ describe('generateBaseConfig', () => {
       deps
     );
 
-    expect(config.models.providers.openai.apiKey).toBe('sk-test-123');
-    expect(config.channels.custom.token).toBe('value-456');
+    expect(config.models.providers.openai.apiKey).toBe('${MY_API_KEY}');
+    expect(config.channels.custom.token).toBe('${ANOTHER_KEY}');
   });
 
   it('skips config path patching for missing env vars', () => {
@@ -758,7 +758,7 @@ describe('writeBaseConfig', () => {
 
     // The written data should be valid JSON with our patches applied
     const config = JSON.parse(written[0].data);
-    expect(config.gateway.auth.token).toBe('test-gw-token');
+    expect(config.gateway.auth.token).toBe('${OPENCLAW_GATEWAY_TOKEN}');
     expect(config.tools.exec.host).toBe('gateway');
   });
 
@@ -912,7 +912,7 @@ describe('writeBaseConfig', () => {
     expect(config.gateway.port).toBe(3001);
     expect(config.gateway.mode).toBe('local');
     // From our patches
-    expect(config.gateway.auth.token).toBe('test-gw-token');
+    expect(config.gateway.auth.token).toBe('${OPENCLAW_GATEWAY_TOKEN}');
     expect(config.tools.exec.host).toBe('gateway');
   });
 });

@@ -129,7 +129,7 @@ export function generateBaseConfig(
 
   if (env.OPENCLAW_GATEWAY_TOKEN) {
     config.gateway.auth = config.gateway.auth ?? {};
-    config.gateway.auth.token = env.OPENCLAW_GATEWAY_TOKEN;
+    config.gateway.auth.token = '${OPENCLAW_GATEWAY_TOKEN}';
   }
 
   if (env.AUTO_APPROVE_DEVICES === 'true') {
@@ -230,7 +230,7 @@ export function generateBaseConfig(
   if (env.TELEGRAM_BOT_TOKEN) {
     const dmPolicy = env.TELEGRAM_DM_POLICY || 'pairing';
     config.channels.telegram = config.channels.telegram ?? {};
-    config.channels.telegram.botToken = env.TELEGRAM_BOT_TOKEN;
+    config.channels.telegram.botToken = '${TELEGRAM_BOT_TOKEN}';
     config.channels.telegram.enabled = true;
     config.channels.telegram.dmPolicy = dmPolicy;
     // Explicit env override always wins; otherwise only seed allowFrom on
@@ -251,7 +251,7 @@ export function generateBaseConfig(
   if (env.DISCORD_BOT_TOKEN) {
     const dmPolicy = env.DISCORD_DM_POLICY || 'pairing';
     config.channels.discord = config.channels.discord ?? {};
-    config.channels.discord.token = env.DISCORD_BOT_TOKEN;
+    config.channels.discord.token = '${DISCORD_BOT_TOKEN}';
     config.channels.discord.enabled = true;
     config.channels.discord.dm = config.channels.discord.dm ?? {};
     config.channels.discord.dm.policy = dmPolicy;
@@ -269,8 +269,8 @@ export function generateBaseConfig(
   // Slack
   if (env.SLACK_BOT_TOKEN && env.SLACK_APP_TOKEN) {
     config.channels.slack = config.channels.slack ?? {};
-    config.channels.slack.botToken = env.SLACK_BOT_TOKEN;
-    config.channels.slack.appToken = env.SLACK_APP_TOKEN;
+    config.channels.slack.botToken = '${SLACK_BOT_TOKEN}';
+    config.channels.slack.appToken = '${SLACK_APP_TOKEN}';
     config.channels.slack.enabled = true;
 
     config.plugins = config.plugins ?? {};
@@ -282,9 +282,9 @@ export function generateBaseConfig(
   // Stream Chat default channel (auto-provisioned at provision time)
   if (env.STREAM_CHAT_API_KEY && env.STREAM_CHAT_BOT_USER_ID && env.STREAM_CHAT_BOT_USER_TOKEN) {
     config.channels.streamchat = config.channels.streamchat ?? {};
-    config.channels.streamchat.apiKey = env.STREAM_CHAT_API_KEY;
-    config.channels.streamchat.botUserId = env.STREAM_CHAT_BOT_USER_ID;
-    config.channels.streamchat.botUserToken = env.STREAM_CHAT_BOT_USER_TOKEN;
+    config.channels.streamchat.apiKey = '${STREAM_CHAT_API_KEY}';
+    config.channels.streamchat.botUserId = '${STREAM_CHAT_BOT_USER_ID}';
+    config.channels.streamchat.botUserToken = '${STREAM_CHAT_BOT_USER_TOKEN}';
     config.channels.streamchat.botUserName = 'KiloClaw';
     config.channels.streamchat.enabled = true;
 
@@ -309,7 +309,7 @@ export function generateBaseConfig(
   if (env.KILOCLAW_HOOKS_TOKEN) {
     config.hooks = config.hooks ?? {};
     config.hooks.enabled = true;
-    config.hooks.token = env.KILOCLAW_HOOKS_TOKEN;
+    config.hooks.token = '${KILOCLAW_HOOKS_TOKEN}';
     config.hooks.presets = config.hooks.presets ?? [];
     if (!Array.isArray(config.hooks.presets)) {
       config.hooks.presets = [];
@@ -328,7 +328,7 @@ export function generateBaseConfig(
       for (const [envVar, configPath] of Object.entries(pathMap)) {
         const value = env[envVar];
         if (value) {
-          setNestedValue(config, configPath, value);
+          setNestedValue(config, configPath, '${' + envVar + '}');
           console.log(`Patched custom secret ${envVar} → ${configPath}`);
         }
       }
