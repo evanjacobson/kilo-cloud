@@ -10,6 +10,13 @@ type TunnelMode = {
   nameKey: string;
   hostnameKey: string;
   onUrl: ((url: string) => void) | null;
+  /** Human-readable description of what env var was set, shown after tunnel URL is resolved. */
+  urlDescription: ((url: string) => string) | null;
+  /**
+   * When true, show a tmux popup warning on anonymous tunnel URL capture reminding
+   * the user to restart any services that bake this URL in at start time (e.g. Fly machine).
+   */
+  warnOnAnonUrl?: boolean;
 };
 
 const TUNNEL_MODES = {
@@ -18,12 +25,15 @@ const TUNNEL_MODES = {
     hostnameKey: 'TUNNEL_HOSTNAME',
     onUrl: (url: string) =>
       updateEnvValue(devVarsPath, 'KILOCODE_API_BASE_URL', `${url}/api/gateway/`),
+    urlDescription: (url: string) => `Set KILOCODE_API_BASE_URL=${url}/api/gateway/`,
   },
   worker: {
     nameKey: 'WORKER_TUNNEL_NAME',
     hostnameKey: 'WORKER_TUNNEL_HOSTNAME',
     onUrl: (url: string) =>
       updateEnvValue(devVarsPath, 'KILOCLAW_CHECKIN_URL', `${url}/api/controller/checkin`),
+    urlDescription: (url: string) => `Set KILOCLAW_CHECKIN_URL=${url}/api/controller/checkin`,
+    warnOnAnonUrl: true,
   },
 } satisfies Record<string, TunnelMode>;
 
@@ -91,7 +101,7 @@ let args: string[];
 let urlPattern: RegExp | null = null;
 
 if (tunnelName) {
-  args = ['tunnel', 'run', tunnelName];
+  args = ['tunnel', '--url', `http://localhost:${port}`, 'run', tunnelName];
   console.log(`Named tunnel: ${tunnelName} -> ${tunnelHostname}`);
 
   if (mode.onUrl && tunnelHostname) {
@@ -118,8 +128,25 @@ function handleOutput(data: Buffer) {
   mode.onUrl?.(url);
 
   console.log(`\nTunnel URL: ${url}`);
-  if (mode.onUrl) {
-    console.log(`Set KILOCODE_API_BASE_URL=${url}/api/gateway/`);
+  if (mode.urlDescription) {
+    console.log(mode.urlDescription(url));
+  }
+
+  if (mode.warnOnAnonUrl && process.env.TMUX) {
+    const msg = [
+      '',
+      '  \u26a0  Anonymous tunnel detected.',
+      `  KILOCLAW_CHECKIN_URL has been updated in .dev.vars,`,
+      `  but the Fly machine bakes this URL in at start time.`,
+      '',
+      '  Restart your Fly machine to pick up the new URL.',
+      '',
+      '  Press Enter to dismiss',
+    ].join('\n');
+    spawn('tmux', ['display-popup', '-E', '-w', '62', '-h', '12', 'bash', '-c', `printf '${msg.replace(/'/g, "'\\''")}' && read`], {
+      stdio: 'ignore',
+      detached: true,
+    }).unref();
   }
 
   // Only capture once
