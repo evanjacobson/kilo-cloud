@@ -1625,6 +1625,25 @@ export function KiloclawInstanceDetail({ instanceId }: { instanceId: string }) {
                 )}
               </DetailField>
             </div>
+
+            <div className="flex items-center gap-2">
+              <HardDrive className="text-muted-foreground h-4 w-4 shrink-0" />
+              <DetailField label="Volume Usage">
+                {data.workerStatus?.diskUsedBytes != null &&
+                data.workerStatus?.diskTotalBytes != null ? (
+                  <span>
+                    {formatBytes(data.workerStatus.diskUsedBytes)} used /{' '}
+                    {formatBytes(data.workerStatus.diskTotalBytes)} total (
+                    {Math.round(
+                      (data.workerStatus.diskUsedBytes / data.workerStatus.diskTotalBytes) * 100
+                    )}
+                    %)
+                  </span>
+                ) : (
+                  '—'
+                )}
+              </DetailField>
+            </div>
           </CardContent>
         </Card>
 
