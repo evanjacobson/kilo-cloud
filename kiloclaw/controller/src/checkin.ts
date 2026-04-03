@@ -6,7 +6,7 @@ import type { ProductTelemetry } from './product-telemetry';
 import { CONTROLLER_COMMIT, CONTROLLER_VERSION } from './version';
 import type { SupervisorStats } from './supervisor';
 
-const CHECKIN_INTERVAL_MS = 30 * 1000;
+const CHECKIN_INTERVAL_MS = 5 * 60 * 1000;
 const INITIAL_DELAY_MS = 2 * 60 * 1000;
 const REQUEST_TIMEOUT_MS = 10 * 1000;
 

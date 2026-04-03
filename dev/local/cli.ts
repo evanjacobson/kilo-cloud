@@ -316,6 +316,23 @@ async function cmdEnv(args: string[], repoRoot: string): Promise<void> {
     } catch {
       console.warn('⚠ vercel env pull failed — syncing with existing .env.local');
     }
+
+    // Refresh Fly API token when kiloclaw is targeted (or no filter = all services).
+    const kiloClawTargeted = targets.length === 0 || targets.some(t => t === 'kiloclaw' || t === 'all');
+    const devVarsPath = path.join(repoRoot, 'kiloclaw/.dev.vars');
+    if (kiloClawTargeted && fs.existsSync(devVarsPath)) {
+      const flyOrg = readEnvValue(devVarsPath, 'FLY_ORG_SLUG');
+      if (flyOrg) {
+        try {
+          const token = execSync(`fly tokens create org ${flyOrg}`, { encoding: 'utf-8' }).trim();
+          const content = fs.readFileSync(devVarsPath, 'utf-8');
+          fs.writeFileSync(devVarsPath, content.replace(/^FLY_API_TOKEN=.*/m, `FLY_API_TOKEN=${token}`));
+          console.log(`Fly API token refreshed for org '${flyOrg}'`);
+        } catch {
+          console.warn('⚠ fly tokens create failed — run `fly auth login` first');
+        }
+      }
+    }
   }
 
   const result = await syncEnvVars({
