@@ -6,10 +6,38 @@ import * as path from 'node:path';
 const repoRoot = path.resolve(import.meta.dirname, '../../..');
 const devVarsPath = path.join(repoRoot, 'kiloclaw/.dev.vars');
 
-type TunnelConfig = {
-  tunnelName: string;
-  tunnelHostname: string;
+type TunnelMode = {
+  nameKey: string;
+  hostnameKey: string;
+  onUrl: ((url: string) => void) | null;
+  /** Human-readable description of what env var was set, shown after tunnel URL is resolved. */
+  urlDescription: ((url: string) => string) | null;
+  /**
+   * When true, show a tmux popup warning on anonymous tunnel URL capture reminding
+   * the user to restart any services that bake this URL in at start time (e.g. Fly machine).
+   */
+  warnOnAnonUrl?: boolean;
 };
+
+const TUNNEL_MODES = {
+  nextjs: {
+    nameKey: 'TUNNEL_NAME',
+    hostnameKey: 'TUNNEL_HOSTNAME',
+    onUrl: (url: string) =>
+      updateEnvValue(devVarsPath, 'KILOCODE_API_BASE_URL', `${url}/api/gateway/`),
+    urlDescription: (url: string) => `Set KILOCODE_API_BASE_URL=${url}/api/gateway/`,
+  },
+  worker: {
+    nameKey: 'WORKER_TUNNEL_NAME',
+    hostnameKey: 'WORKER_TUNNEL_HOSTNAME',
+    onUrl: (url: string) =>
+      updateEnvValue(devVarsPath, 'KILOCLAW_CHECKIN_URL', `${url}/api/controller/checkin`),
+    urlDescription: (url: string) => `Set KILOCLAW_CHECKIN_URL=${url}/api/controller/checkin`,
+    warnOnAnonUrl: true,
+  },
+} satisfies Record<string, TunnelMode>;
+
+type ModeName = keyof typeof TUNNEL_MODES;
 
 function parseConfFile(filePath: string): Record<string, string> {
   if (!fs.existsSync(filePath)) return {};
@@ -25,19 +53,10 @@ function parseConfFile(filePath: string): Record<string, string> {
   return result;
 }
 
-function loadTunnelConfig(): TunnelConfig {
+function loadConf(): Record<string, string> {
   const globalPath = path.join(os.homedir(), '.config/kiloclaw/dev-start.conf');
   const localPath = path.join(repoRoot, 'kiloclaw/scripts/.dev-start.conf');
-
-  const merged = {
-    ...parseConfFile(globalPath),
-    ...parseConfFile(localPath),
-  };
-
-  return {
-    tunnelName: merged['TUNNEL_NAME'] ?? '',
-    tunnelHostname: merged['TUNNEL_HOSTNAME'] ?? '',
-  };
+  return { ...parseConfFile(globalPath), ...parseConfFile(localPath) };
 }
 
 function updateEnvValue(filePath: string, key: string, value: string): void {
@@ -68,30 +87,35 @@ if (spawnSync('cloudflared', ['version'], { stdio: 'ignore' }).error) {
   process.exit(1);
 }
 
-const port = process.argv[2] ?? '3000';
-const config = loadTunnelConfig();
+const modeArg = process.argv[2];
+const modeName: ModeName = modeArg === 'worker' ? 'worker' : 'nextjs';
+// For worker mode: argv[2]='worker', argv[3]=port
+// For nextjs mode: argv[2]=port (no mode prefix)
+const port = modeName === 'worker' ? (process.argv[3] ?? '8795') : (modeArg ?? '3000');
+const mode = TUNNEL_MODES[modeName];
+const conf = loadConf();
+const tunnelName = conf[mode.nameKey] ?? '';
+const tunnelHostname = conf[mode.hostnameKey] ?? '';
 
-let command: string;
 let args: string[];
 let urlPattern: RegExp | null = null;
 
-if (config.tunnelName) {
-  command = 'cloudflared';
-  args = ['tunnel', 'run', config.tunnelName];
-  console.log(`Named tunnel: ${config.tunnelName} -> ${config.tunnelHostname}`);
+if (tunnelName) {
+  const configFile = path.join(os.homedir(), `.cloudflared/${tunnelName}.yml`);
+  const configArgs = fs.existsSync(configFile) ? ['--config', configFile] : [];
+  args = ['tunnel', ...configArgs, '--url', `http://127.0.0.1:${port}`, 'run', tunnelName];
+  console.log(`Named tunnel: ${tunnelName} -> ${tunnelHostname}`);
 
-  if (config.tunnelHostname) {
-    const apiUrl = `https://${config.tunnelHostname}/api/gateway/`;
-    updateEnvValue(devVarsPath, 'KILOCODE_API_BASE_URL', apiUrl);
+  if (mode.onUrl && tunnelHostname) {
+    mode.onUrl(`https://${tunnelHostname}`);
   }
 } else {
-  command = 'cloudflared';
-  args = ['tunnel', '--url', `http://localhost:${port}`];
+  args = ['tunnel', '--url', `http://127.0.0.1:${port}`];
   urlPattern = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/;
-  console.log(`Starting quick tunnel -> http://localhost:${port}...`);
+  console.log(`Starting quick tunnel -> http://127.0.0.1:${port}...`);
 }
 
-const child = spawn(command, args, {
+const child = spawn('cloudflared', args, {
   stdio: ['ignore', 'pipe', 'pipe'],
 });
 
@@ -103,11 +127,29 @@ function handleOutput(data: Buffer) {
   if (!match) return;
 
   const url = match[0];
-  const apiUrl = `${url}/api/gateway/`;
-  updateEnvValue(devVarsPath, 'KILOCODE_API_BASE_URL', apiUrl);
+  mode.onUrl?.(url);
 
   console.log(`\nTunnel URL: ${url}`);
-  console.log(`Set KILOCODE_API_BASE_URL=${apiUrl}`);
+  if (mode.urlDescription) {
+    console.log(mode.urlDescription(url));
+  }
+
+  if (mode.warnOnAnonUrl && process.env.TMUX) {
+    const msg = [
+      '',
+      '  \u26a0  Anonymous tunnel detected.',
+      `  KILOCLAW_CHECKIN_URL has been updated in .dev.vars,`,
+      `  but the Fly machine bakes this URL in at start time.`,
+      '',
+      '  Restart your Fly machine to pick up the new URL.',
+      '',
+      '  Press Enter to dismiss',
+    ].join('\n');
+    spawn('tmux', ['display-popup', '-E', '-w', '62', '-h', '12', 'bash', '-c', `printf '${msg.replace(/'/g, "'\\''")}' && read`], {
+      stdio: 'ignore',
+      detached: true,
+    }).unref();
+  }
 
   // Only capture once
   urlPattern = null;

@@ -100,8 +100,12 @@ const serviceMeta: Record<string, ServiceMeta> = {
   },
   // kiloclaw
   'kiloclaw-tunnel': { group: 'kiloclaw', dependsOn: [] },
+  'kiloclaw-worker-tunnel': { group: 'kiloclaw', dependsOn: [] },
   'kiloclaw-stripe': { group: 'kiloclaw', dependsOn: [] },
-  kiloclaw: { group: 'kiloclaw', dependsOn: ['postgres', 'kiloclaw-tunnel'] },
+  kiloclaw: {
+    group: 'kiloclaw',
+    dependsOn: ['postgres', 'kiloclaw-tunnel', 'kiloclaw-worker-tunnel'],
+  },
   // observability
   'cloudflare-o11y': { group: 'observability', dependsOn: ['nextjs'] },
   'cloudflare-ai-attribution': { group: 'observability', dependsOn: [] },
@@ -120,6 +124,12 @@ function isPrimaryWorktree(): boolean {
   const gitDir = execSync('git rev-parse --git-dir', { encoding: 'utf-8' }).trim();
   const gitCommonDir = execSync('git rev-parse --git-common-dir', { encoding: 'utf-8' }).trim();
   return path.resolve(gitDir) === path.resolve(gitCommonDir);
+}
+
+/** Returns the root of the primary worktree (i.e. the main repo checkout). */
+function getMainRepoRoot(): string {
+  const gitCommonDir = execSync('git rev-parse --git-common-dir', { encoding: 'utf-8' }).trim();
+  return path.resolve(gitCommonDir, '..');
 }
 
 function computeAutoOffset(): number {
@@ -203,7 +213,7 @@ function readWranglerPort(dir: string): number {
 
 const INFRA_PORTS: Record<string, number> = { postgres: 5432, redis: 6379 };
 
-function buildServiceDefs(): ServiceDef[] {
+function buildServiceDefs(persistedState = false): ServiceDef[] {
   const repoRoot = path.resolve(import.meta.dirname, '../..');
   const defs: ServiceDef[] = [];
 
@@ -250,6 +260,20 @@ function buildServiceDefs(): ServiceDef[] {
       continue;
     }
 
+    if (name === 'kiloclaw-worker-tunnel') {
+      const workerPort = readWranglerPort(path.join(repoRoot, 'kiloclaw')) + portOffset;
+      defs.push({
+        name,
+        type: 'process',
+        dir: '.',
+        port: 0,
+        dependsOn: meta.dependsOn,
+        command: ['tsx', 'dev/local/scripts/start-tunnel.ts', 'worker', String(workerPort)],
+        group: meta.group,
+      });
+      continue;
+    }
+
     if (name === 'kiloclaw-stripe') {
       defs.push({
         name,
@@ -283,23 +307,30 @@ function buildServiceDefs(): ServiceDef[] {
     const port = basePort + portOffset;
     const inspectorPort = port + 10000;
 
+    const command = [
+      'pnpm',
+      'run',
+      'dev',
+      '--port',
+      String(port),
+      '--inspector-port',
+      String(inspectorPort),
+      '--ip',
+      '0.0.0.0',
+    ];
+
+    if (persistedState) {
+      const persistTo = path.join(getMainRepoRoot(), dir, '.wrangler', 'state');
+      command.push('--persist-to', persistTo);
+    }
+
     defs.push({
       name,
       type: 'worker',
       dir,
       port,
       dependsOn: meta.dependsOn,
-      command: [
-        'pnpm',
-        'run',
-        'dev',
-        '--port',
-        String(port),
-        '--inspector-port',
-        String(inspectorPort),
-        '--ip',
-        '0.0.0.0',
-      ],
+      command,
       group: meta.group,
       ...(meta.useLanIp ? { useLanIp: true } : {}),
     });
@@ -308,9 +339,15 @@ function buildServiceDefs(): ServiceDef[] {
   return defs;
 }
 
-const serviceDefs = buildServiceDefs();
+let serviceDefs = buildServiceDefs();
 
-export const services = new Map<string, ServiceDef>(serviceDefs.map(s => [s.name, s]));
+export let services = new Map<string, ServiceDef>(serviceDefs.map(s => [s.name, s]));
+
+/** Call before starting services when --persisted is passed. Rebuilds service defs with --persist-to. */
+export function reinitServices(persistedState: boolean): void {
+  serviceDefs = buildServiceDefs(persistedState);
+  services = new Map(serviceDefs.map(s => [s.name, s]));
+}
 
 export const shortcuts: Record<string, string[]> = {
   app: ['nextjs'],
