@@ -308,6 +308,16 @@ async function cmdEnv(args: string[], repoRoot: string): Promise<void> {
   const yes = args.includes('--yes') || args.includes('-y');
   const targets = args.filter(a => !a.startsWith('-') && a !== 'check');
 
+  // Pull latest env vars from Vercel before syncing (skip in check mode — CI shouldn't mutate).
+  if (!check) {
+    try {
+      console.log('Pulling env vars from Vercel…');
+      execSync('vercel env pull .env.local --yes', { cwd: repoRoot, stdio: 'inherit' });
+    } catch {
+      console.warn('⚠ vercel env pull failed — syncing with existing .env.local');
+    }
+  }
+
   const result = await syncEnvVars({
     repoRoot,
     check,
