@@ -96,7 +96,7 @@ function readEnvFile(filePath: string): Map<string, string> {
 // Annotation parser
 // ---------------------------------------------------------------------------
 
-const KNOWN_DIRECTIVES = new Set(['url', 'from', 'pkcs8']);
+const KNOWN_DIRECTIVES = new Set(['url', 'from', 'pkcs8', 'managed']);
 
 function parseAnnotation(directive: string, args: string): Annotation | undefined {
   switch (directive) {

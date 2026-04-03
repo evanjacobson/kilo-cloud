@@ -101,16 +101,18 @@ let args: string[];
 let urlPattern: RegExp | null = null;
 
 if (tunnelName) {
-  args = ['tunnel', '--url', `http://localhost:${port}`, 'run', tunnelName];
+  const configFile = path.join(os.homedir(), `.cloudflared/${tunnelName}.yml`);
+  const configArgs = fs.existsSync(configFile) ? ['--config', configFile] : [];
+  args = ['tunnel', ...configArgs, '--url', `http://127.0.0.1:${port}`, 'run', tunnelName];
   console.log(`Named tunnel: ${tunnelName} -> ${tunnelHostname}`);
 
   if (mode.onUrl && tunnelHostname) {
     mode.onUrl(`https://${tunnelHostname}`);
   }
 } else {
-  args = ['tunnel', '--url', `http://localhost:${port}`];
+  args = ['tunnel', '--url', `http://127.0.0.1:${port}`];
   urlPattern = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/;
-  console.log(`Starting quick tunnel -> http://localhost:${port}...`);
+  console.log(`Starting quick tunnel -> http://127.0.0.1:${port}...`);
 }
 
 const child = spawn('cloudflared', args, {

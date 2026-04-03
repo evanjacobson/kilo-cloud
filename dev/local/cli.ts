@@ -1,5 +1,6 @@
 import { execSync } from 'node:child_process';
 import * as fs from 'node:fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import {
   resolveTargets,
@@ -10,6 +11,7 @@ import {
   resolveGroups,
   topologicalSort,
   portOffset,
+  reinitServices,
 } from './services';
 import { syncEnvVars } from './env-sync';
 import {
@@ -44,6 +46,23 @@ import {
 
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 
+function loadTunnelConf(repoRoot: string): Record<string, string> {
+  const result: Record<string, string> = {};
+  for (const filePath of [
+    path.join(os.homedir(), '.config/kiloclaw/dev-start.conf'),
+    path.join(repoRoot, 'kiloclaw/scripts/.dev-start.conf'),
+  ]) {
+    if (!fs.existsSync(filePath)) continue;
+    for (const line of fs.readFileSync(filePath, 'utf-8').split('\n')) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#') || !trimmed.includes('=')) continue;
+      const eq = trimmed.indexOf('=');
+      result[trimmed.slice(0, eq).trim()] = trimmed.slice(eq + 1).trim().replace(/^["']|["']$/g, '');
+    }
+  }
+  return result;
+}
+
 function determineEnabledGroups(serviceNames: string[]): string[] {
   const nameSet = new Set(serviceNames);
   const enabled: string[] = [];
@@ -69,7 +88,14 @@ const GREEN = '\x1b[32m';
 // Commands
 // ---------------------------------------------------------------------------
 
-async function cmdUp(targets: string[], repoRoot: string): Promise<void> {
+async function cmdUp(args: string[], repoRoot: string): Promise<void> {
+  const persistedIdx = args.indexOf('--persisted');
+  const persistedState = persistedIdx !== -1;
+  const targets = args.filter(a => a !== '--persisted');
+
+  if (persistedState) {
+    reinitServices(true);
+  }
   // --- Preflight checks ---
   if (!isTmuxAvailable()) {
     console.error('tmux is not installed. Install it with: brew install tmux');
@@ -180,7 +206,8 @@ async function cmdUp(targets: string[], repoRoot: string): Promise<void> {
     console.log(`${BOLD}Waiting for capture services...${RESET}`);
     const waits: Promise<void>[] = [];
 
-    if (captureServices.includes('kiloclaw-tunnel')) {
+    const tunnelConf = loadTunnelConf(repoRoot);
+    if (captureServices.includes('kiloclaw-tunnel') && !tunnelConf['TUNNEL_NAME']) {
       waits.push(
         waitForEnvValueChange(
           path.join(repoRoot, 'kiloclaw/.dev.vars'),
@@ -310,6 +337,21 @@ async function cmdEnv(args: string[], repoRoot: string): Promise<void> {
 
   // Pull latest env vars from Vercel before syncing (skip in check mode — CI shouldn't mutate).
   if (!check) {
+    // Ensure the project is linked before pulling env vars.
+    const vercelDir = path.join(repoRoot, '.vercel');
+    const vercelProject = path.join(vercelDir, 'project.json');
+    if (!fs.existsSync(vercelDir) || !fs.existsSync(vercelProject)) {
+      try {
+        console.log('Linking Vercel project (kilocode-app)…');
+        execSync('vercel link --project=kilocode-app --scope=kilocode --yes', {
+          cwd: repoRoot,
+          stdio: 'inherit',
+        });
+      } catch {
+        console.warn('⚠ vercel link failed — run `vercel login` first, then retry');
+      }
+    }
+
     try {
       console.log('Pulling env vars from Vercel…');
       execSync('vercel env pull .env.local --yes', { cwd: repoRoot, stdio: 'inherit' });
@@ -317,22 +359,6 @@ async function cmdEnv(args: string[], repoRoot: string): Promise<void> {
       console.warn('⚠ vercel env pull failed — syncing with existing .env.local');
     }
 
-    // Refresh Fly API token when kiloclaw is targeted (or no filter = all services).
-    const kiloClawTargeted = targets.length === 0 || targets.some(t => t === 'kiloclaw' || t === 'all');
-    const devVarsPath = path.join(repoRoot, 'kiloclaw/.dev.vars');
-    if (kiloClawTargeted && fs.existsSync(devVarsPath)) {
-      const flyOrg = readEnvValue(devVarsPath, 'FLY_ORG_SLUG');
-      if (flyOrg) {
-        try {
-          const token = execSync(`fly tokens create org ${flyOrg}`, { encoding: 'utf-8' }).trim();
-          const content = fs.readFileSync(devVarsPath, 'utf-8');
-          fs.writeFileSync(devVarsPath, content.replace(/^FLY_API_TOKEN=.*/m, `FLY_API_TOKEN=${token}`));
-          console.log(`Fly API token refreshed for org '${flyOrg}'`);
-        } catch {
-          console.warn('⚠ fly tokens create failed — run `fly auth login` first');
-        }
-      }
-    }
   }
 
   const result = await syncEnvVars({
@@ -341,6 +367,29 @@ async function cmdEnv(args: string[], repoRoot: string): Promise<void> {
     yes,
     targets: targets.length > 0 ? targets : undefined,
   });
+
+  // Refresh Fly API token after syncEnvVars so .dev.vars is guaranteed to exist.
+  if (!check) {
+    const kiloClawTargeted = targets.length === 0 || targets.some(t => t === 'kiloclaw' || t === 'all');
+    const devVarsPath = path.join(repoRoot, 'kiloclaw/.dev.vars');
+    if (kiloClawTargeted && fs.existsSync(devVarsPath)) {
+      const flyOrg = readEnvValue(devVarsPath, 'FLY_ORG_SLUG');
+      if (flyOrg) {
+        try {
+          const token = execSync(`fly tokens create org ${flyOrg}`, { encoding: 'utf-8' }).trim();
+          const content = fs.readFileSync(devVarsPath, 'utf-8');
+          const line = `FLY_API_TOKEN=${token}`;
+          const updated = /^FLY_API_TOKEN=.*/m.test(content)
+            ? content.replace(/^FLY_API_TOKEN=.*/m, line)
+            : content + (content.endsWith('\n') ? '' : '\n') + line + '\n';
+          fs.writeFileSync(devVarsPath, updated);
+          console.log(`Fly API token refreshed for org '${flyOrg}'`);
+        } catch {
+          console.warn('⚠ fly tokens create failed — run `fly auth login` first');
+        }
+      }
+    }
+  }
 
   if (!result.ok) {
     process.exit(1);
@@ -354,11 +403,16 @@ async function cmdEnv(args: string[], repoRoot: string): Promise<void> {
 function printUsage(): void {
   console.log(`
 Usage:
-  dev:start [targets...]  Start services (default: core)
-  dev:stop                Stop all services
-  dev:env [targets...]    Sync env vars (.dev.vars + .env.development.local)
-  dev:env --check         Validate env vars (CI mode)
-  dev:env -y              Sync without confirmation
+  dev:start [targets...] [--persisted]  Start services (default: core)
+  dev:stop                              Stop all services
+  dev:env [targets...]                  Sync env vars (.dev.vars + .env.development.local)
+  dev:env --check                       Validate env vars (CI mode)
+  dev:env -y                            Sync without confirmation
+
+Flags:
+  --persisted   Point all wrangler workers at the primary worktree's .wrangler/state
+                dir so DO/KV state is shared across worktrees. Useful when switching
+                branches mid-session. Do not use when running two worktrees at once.
 
 Targets: app, app-builder, agents, all, or any service/group name
 Multiple targets can be specified: dev:start kiloclaw agents`);
