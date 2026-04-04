@@ -213,7 +213,7 @@ function readWranglerPort(dir: string): number {
 
 const INFRA_PORTS: Record<string, number> = { postgres: 5432, redis: 6379 };
 
-function buildServiceDefs(persistedState = false): ServiceDef[] {
+function buildServiceDefs(persistedState = false, anonymousTunnels = false): ServiceDef[] {
   const repoRoot = path.resolve(import.meta.dirname, '../..');
   const defs: ServiceDef[] = [];
 
@@ -248,13 +248,14 @@ function buildServiceDefs(persistedState = false): ServiceDef[] {
 
     if (name === 'kiloclaw-tunnel') {
       const nextjsPort = 3000 + portOffset;
+      const tunnelArgs = anonymousTunnels ? ['--anonymous'] : [];
       defs.push({
         name,
         type: 'process',
         dir: '.',
         port: 0,
         dependsOn: meta.dependsOn,
-        command: ['tsx', 'dev/local/scripts/start-tunnel.ts', String(nextjsPort)],
+        command: ['tsx', 'dev/local/scripts/start-tunnel.ts', String(nextjsPort), ...tunnelArgs],
         group: meta.group,
       });
       continue;
@@ -262,13 +263,14 @@ function buildServiceDefs(persistedState = false): ServiceDef[] {
 
     if (name === 'kiloclaw-worker-tunnel') {
       const workerPort = readWranglerPort(path.join(repoRoot, 'kiloclaw')) + portOffset;
+      const tunnelArgs = anonymousTunnels ? ['--anonymous'] : [];
       defs.push({
         name,
         type: 'process',
         dir: '.',
         port: 0,
         dependsOn: meta.dependsOn,
-        command: ['tsx', 'dev/local/scripts/start-tunnel.ts', 'worker', String(workerPort)],
+        command: ['tsx', 'dev/local/scripts/start-tunnel.ts', 'worker', String(workerPort), ...tunnelArgs],
         group: meta.group,
       });
       continue;
@@ -343,9 +345,9 @@ let serviceDefs = buildServiceDefs();
 
 export let services = new Map<string, ServiceDef>(serviceDefs.map(s => [s.name, s]));
 
-/** Call before starting services when --persisted is passed. Rebuilds service defs with --persist-to. */
-export function reinitServices(persistedState: boolean): void {
-  serviceDefs = buildServiceDefs(persistedState);
+/** Call before starting services when flags are passed. Rebuilds service defs accordingly. */
+export function reinitServices({ persistedState = false, anonymousTunnels = false } = {}): void {
+  serviceDefs = buildServiceDefs(persistedState, anonymousTunnels);
   services = new Map(serviceDefs.map(s => [s.name, s]));
 }
 

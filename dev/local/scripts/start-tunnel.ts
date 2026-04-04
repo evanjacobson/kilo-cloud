@@ -92,10 +92,11 @@ const modeName: ModeName = modeArg === 'worker' ? 'worker' : 'nextjs';
 // For worker mode: argv[2]='worker', argv[3]=port
 // For nextjs mode: argv[2]=port (no mode prefix)
 const port = modeName === 'worker' ? (process.argv[3] ?? '8795') : (modeArg ?? '3000');
+const anonymous = process.argv.includes('--anonymous');
 const mode = TUNNEL_MODES[modeName];
 const conf = loadConf();
-const tunnelName = conf[mode.nameKey] ?? '';
-const tunnelHostname = conf[mode.hostnameKey] ?? '';
+const tunnelName = anonymous ? '' : (conf[mode.nameKey] ?? '');
+const tunnelHostname = anonymous ? '' : (conf[mode.hostnameKey] ?? '');
 
 let args: string[];
 let urlPattern: RegExp | null = null;

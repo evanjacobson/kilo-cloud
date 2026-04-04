@@ -89,12 +89,12 @@ const GREEN = '\x1b[32m';
 // ---------------------------------------------------------------------------
 
 async function cmdUp(args: string[], repoRoot: string): Promise<void> {
-  const persistedIdx = args.indexOf('--persisted');
-  const persistedState = persistedIdx !== -1;
-  const targets = args.filter(a => a !== '--persisted');
+  const persistedState = args.includes('--persisted');
+  const anonymousTunnels = args.includes('--anonymous');
+  const targets = args.filter(a => a !== '--persisted' && a !== '--anonymous');
 
-  if (persistedState) {
-    reinitServices(true);
+  if (persistedState || anonymousTunnels) {
+    reinitServices({ persistedState, anonymousTunnels });
   }
   // --- Preflight checks ---
   if (!isTmuxAvailable()) {
@@ -207,7 +207,7 @@ async function cmdUp(args: string[], repoRoot: string): Promise<void> {
     const waits: Promise<void>[] = [];
 
     const tunnelConf = loadTunnelConf(repoRoot);
-    if (captureServices.includes('kiloclaw-tunnel') && !tunnelConf['TUNNEL_NAME']) {
+    if (captureServices.includes('kiloclaw-tunnel') && (anonymousTunnels || !tunnelConf['TUNNEL_NAME'])) {
       waits.push(
         waitForEnvValueChange(
           path.join(repoRoot, 'kiloclaw/.dev.vars'),
@@ -488,7 +488,7 @@ async function cmdEnv(args: string[], repoRoot: string): Promise<void> {
 function printUsage(): void {
   console.log(`
 Usage:
-  dev:start [targets...] [--persisted]  Start services (default: core)
+  dev:start [targets...] [--persisted] [--anonymous]  Start services (default: core)
   dev:stop                              Stop all services
   dev:env [targets...]                  Sync env vars (.dev.vars + .env.development.local)
   dev:env --check                       Validate env vars (CI mode)
@@ -498,6 +498,8 @@ Flags:
   --persisted   Point all wrangler workers at the primary worktree's .wrangler/state
                 dir so DO/KV state is shared across worktrees. Useful when switching
                 branches mid-session. Do not use when running two worktrees at once.
+  --anonymous   Use anonymous (quick) Cloudflare tunnels even if named tunnels are
+                configured in dev-start.conf. Useful for testing tunnel URL capture.
 
 Targets: app, app-builder, agents, all, or any service/group name
 Multiple targets can be specified: dev:start kiloclaw agents`);
