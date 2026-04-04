@@ -1,13 +1,13 @@
 'use client';
 
-import { useCallback, useRef } from 'react';
+import { useCallback, useMemo, useRef } from 'react';
 import type { editor as MonacoEditor } from 'monaco-editor';
 import { useClawFileTree, useClawReadFile } from '../hooks/useClawHooks';
 import { useControllerVersion } from '@/hooks/useKiloClaw';
 import type { useKiloClawMutations } from '@/hooks/useKiloClaw';
 import { FileEditorShell } from './FileEditorShell';
 import { FileEditorPane, type FileSaveError } from './FileEditorPane';
-import { validateOpenclawJsonForSave } from './validateOpenclawJson';
+import { createOpenclawJsonValidator } from './validateOpenclawJson';
 import { useOpenclawConfigValidation } from '../hooks/useOpenclawConfigValidation';
 
 type ClawMutations = ReturnType<typeof useKiloClawMutations>;
@@ -59,6 +59,12 @@ function UserFileEditorPane({
     [isOpenclawJson, triggerValidation]
   );
 
+  // Validator that checks JSON syntax + reports active Monaco markers as warnings
+  const validateBeforeSave = useMemo(
+    () => createOpenclawJsonValidator(editorRef, monacoRef),
+    [] // refs are stable; factory only needs to run once
+  );
+
   const handleSave = useCallback(
     (
       args: { path: string; content: string; etag?: string },
@@ -83,7 +89,7 @@ function UserFileEditorPane({
       onSave={handleSave}
       isSaving={mutations.writeFile.isPending}
       onDirtyChange={onDirtyChange}
-      validateBeforeSave={validateOpenclawJsonForSave}
+      validateBeforeSave={validateBeforeSave}
       onEditorMount={handleEditorMount}
       onContentChange={handleContentChange}
     />
