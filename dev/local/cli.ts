@@ -368,24 +368,65 @@ async function cmdEnv(args: string[], repoRoot: string): Promise<void> {
     targets: targets.length > 0 ? targets : undefined,
   });
 
-  // Refresh Fly API token after syncEnvVars so .dev.vars is guaranteed to exist.
+  // Validate/refresh Fly API token after syncEnvVars so .dev.vars is guaranteed to exist.
   if (!check) {
     const kiloClawTargeted = targets.length === 0 || targets.some(t => t === 'kiloclaw' || t === 'all');
     const devVarsPath = path.join(repoRoot, 'kiloclaw/.dev.vars');
     if (kiloClawTargeted && fs.existsSync(devVarsPath)) {
-      const flyOrg = readEnvValue(devVarsPath, 'FLY_ORG_SLUG');
-      if (flyOrg) {
+      // FLY_ORG_SLUG is per-developer so it's not in .dev.vars.example; fall back to kilo-dev.
+      const flyOrg = readEnvValue(devVarsPath, 'FLY_ORG_SLUG') ?? 'kilo-dev';
+
+      const writeFlyToken = (token: string) => {
+        const content = fs.readFileSync(devVarsPath, 'utf-8');
+        const line = `FLY_API_TOKEN=${token}`;
+        const updated = /^FLY_API_TOKEN=.*/m.test(content)
+          ? content.replace(/^FLY_API_TOKEN=.*/m, line)
+          : content + (content.endsWith('\n') ? '' : '\n') + line + '\n';
+        fs.writeFileSync(devVarsPath, updated);
+      };
+
+      const createFlyToken = (): string | null => {
         try {
-          const token = execSync(`fly tokens create org ${flyOrg}`, { encoding: 'utf-8' }).trim();
-          const content = fs.readFileSync(devVarsPath, 'utf-8');
-          const line = `FLY_API_TOKEN=${token}`;
-          const updated = /^FLY_API_TOKEN=.*/m.test(content)
-            ? content.replace(/^FLY_API_TOKEN=.*/m, line)
-            : content + (content.endsWith('\n') ? '' : '\n') + line + '\n';
-          fs.writeFileSync(devVarsPath, updated);
-          console.log(`Fly API token refreshed for org '${flyOrg}'`);
+          return execSync(`fly tokens create org ${flyOrg}`, { encoding: 'utf-8' }).trim();
         } catch {
           console.warn('⚠ fly tokens create failed — run `fly auth login` first');
+          return null;
+        }
+      };
+
+      const validateFlyToken = (token: string): boolean => {
+        try {
+          const status = execSync(
+            `curl -s -o /dev/null -w "%{http_code}" -H "Authorization: Bearer ${token}" "https://api.machines.dev/v1/apps?org_slug=${flyOrg}&limit=1"`,
+            { encoding: 'utf-8' }
+          ).trim();
+          return status === '200';
+        } catch {
+          return false;
+        }
+      };
+
+      let flyToken = readEnvValue(devVarsPath, 'FLY_API_TOKEN');
+
+      // Create a token if missing or still set to the placeholder value.
+      if (!flyToken || flyToken === 'fo1_...') {
+        console.log(`Generating Fly API token for org '${flyOrg}'...`);
+        flyToken = createFlyToken();
+        if (flyToken) {
+          writeFlyToken(flyToken);
+          console.log(`Fly API token created for org '${flyOrg}'`);
+        }
+      } else {
+        // Validate existing token; refresh if expired.
+        if (!validateFlyToken(flyToken)) {
+          console.log(`Fly API token invalid or expired — refreshing for org '${flyOrg}'...`);
+          flyToken = createFlyToken();
+          if (flyToken) {
+            writeFlyToken(flyToken);
+            console.log(`Fly API token refreshed for org '${flyOrg}'`);
+          }
+        } else {
+          console.log(`Fly API token valid for org '${flyOrg}'`);
         }
       }
     }
