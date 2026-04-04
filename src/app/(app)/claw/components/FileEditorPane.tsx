@@ -1,6 +1,7 @@
 'use client';
 
 import { Suspense, lazy, useState, useCallback, useEffect, useRef } from 'react';
+import type { editor as MonacoEditor } from 'monaco-editor';
 import { Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -69,6 +70,13 @@ export interface FileEditorPaneProps {
   isSaving: boolean;
   onDirtyChange?: (dirty: boolean) => void;
   validateBeforeSave?: (filePath: string, content: string) => boolean;
+  /** Called when the Monaco editor mounts — use to capture editor + monaco refs. */
+  onEditorMount?: (
+    editor: MonacoEditor.IStandaloneCodeEditor,
+    monaco: typeof import('monaco-editor')
+  ) => void;
+  /** Called on every content change (including initial load) — use for validation. */
+  onContentChange?: (content: string) => void;
 }
 
 export function FileEditorPane({
@@ -81,6 +89,8 @@ export function FileEditorPane({
   isSaving,
   onDirtyChange,
   validateBeforeSave,
+  onEditorMount,
+  onContentChange,
 }: FileEditorPaneProps) {
   const [showDiff, setShowDiff] = useState(false);
 
@@ -124,9 +134,19 @@ export function FileEditorPane({
       } else {
         setEditedContent(next);
       }
+      onContentChange?.(next);
     },
-    [serverContent]
+    [serverContent, onContentChange]
   );
+
+  // Trigger content change callback when server content loads (initial validation)
+  const prevServerContent = useRef<string>('');
+  useEffect(() => {
+    if (serverContent && serverContent !== prevServerContent.current) {
+      prevServerContent.current = serverContent;
+      onContentChange?.(serverContent);
+    }
+  }, [serverContent, onContentChange]);
 
   if (isLoading) {
     return <EditorLoading />;
@@ -196,6 +216,7 @@ export function FileEditorPane({
               theme="vs-dark"
               options={EDITOR_OPTIONS}
               keepCurrentModel
+              onMount={onEditorMount}
             />
           )}
         </Suspense>
