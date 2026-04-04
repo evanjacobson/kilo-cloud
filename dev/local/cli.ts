@@ -359,6 +359,50 @@ async function cmdEnv(args: string[], repoRoot: string): Promise<void> {
       console.warn('⚠ vercel env pull failed — syncing with existing .env.local');
     }
 
+    // Comment out POSTGRES_REPLICA_EU_URL — unreachable locally, causes startup hangs.
+    const envLocalPath = path.join(repoRoot, '.env.local');
+    if (fs.existsSync(envLocalPath)) {
+      const envLocal = fs.readFileSync(envLocalPath, 'utf-8');
+      if (/^POSTGRES_REPLICA_EU_URL=/m.test(envLocal)) {
+        fs.writeFileSync(
+          envLocalPath,
+          envLocal.replace(/^POSTGRES_REPLICA_EU_URL=/m, '# POSTGRES_REPLICA_EU_URL=')
+        );
+      }
+    }
+
+    // Sync AGENT_ENV_VARS_PRIVATE_KEY from dev-start.conf into kiloclaw/.dev.vars.
+    const devVarsPath = path.join(repoRoot, 'kiloclaw/.dev.vars');
+    const kiloClawTargeted = targets.length === 0 || targets.some(t => t === 'kiloclaw' || t === 'all');
+    if (kiloClawTargeted && fs.existsSync(devVarsPath)) {
+      const conf = loadTunnelConf(repoRoot);
+      const agentKey = conf['AGENT_ENV_VARS_PRIVATE_KEY'];
+      if (agentKey) {
+        // Remove existing block (handles multiline quoted PEM values) then append.
+        let content = fs.readFileSync(devVarsPath, 'utf-8');
+        // Strip single-line or opening of multiline quoted value
+        const lines = content.split('\n');
+        const filtered: string[] = [];
+        let skipping = false;
+        for (const line of lines) {
+          if (/^AGENT_ENV_VARS_PRIVATE_KEY=/.test(line)) {
+            // If value opens with a quote but doesn't close it, skip until closing quote line
+            skipping = /^AGENT_ENV_VARS_PRIVATE_KEY="[^"]*$/.test(line);
+            continue;
+          }
+          if (skipping) {
+            if (line.endsWith('"')) skipping = false;
+            continue;
+          }
+          filtered.push(line);
+        }
+        content = filtered.join('\n');
+        if (!content.endsWith('\n')) content += '\n';
+        content += `AGENT_ENV_VARS_PRIVATE_KEY="${agentKey}"\n`;
+        fs.writeFileSync(devVarsPath, content);
+        console.log('AGENT_ENV_VARS_PRIVATE_KEY synced from conf');
+      }
+    }
   }
 
   const result = await syncEnvVars({
