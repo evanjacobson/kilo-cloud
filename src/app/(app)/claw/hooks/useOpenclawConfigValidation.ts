@@ -2,56 +2,9 @@
 
 import { useRef, useEffect, useCallback } from 'react';
 import type { editor as MonacoEditor, IDisposable } from 'monaco-editor';
-
-// ── Types ─────────────────────────────────────────────────────────────────────
-
-interface ValidationIssue {
-  path: string;
-  message: string;
-  allowedValues?: string[];
-}
-
-interface ValidationSuggestion extends ValidationIssue {
-  action: 'set' | 'remove';
-  defaultValue: unknown;
-  defaultNote: string | null;
-}
-
-interface ValidateResponse {
-  ok: boolean;
-  suggestions: ValidationSuggestion[];
-}
-
-export interface ConfigValidationState {
-  issues: ValidationSuggestion[];
-  isValidating: boolean;
-}
-
-// ── Redaction ─────────────────────────────────────────────────────────────────
-// Replaces all string leaf values with "REDACTED" so secrets never leave the
-// browser. Booleans, numbers, nulls, and object keys are preserved.
-
-const REDACTED = 'REDACTED';
-
-function redactConfig(obj: unknown): unknown {
-  if (obj === null || obj === undefined) return obj;
-  if (typeof obj === 'boolean' || typeof obj === 'number') return obj;
-  if (typeof obj === 'string') return REDACTED;
-  if (Array.isArray(obj)) return obj.map(redactConfig);
-  if (typeof obj === 'object') {
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
-      out[k] = redactConfig(v);
-    }
-    return out;
-  }
-  return obj;
-}
+import { loadSchema, isVersionSupported, type OpenClawSchemaModule } from '@kilocode/openclaw-config-schema';
 
 // ── JSON path → line/col mapping ──────────────────────────────────────────────
-// Given a dotted path like "gateway.auth.mode" and JSON source text, finds the
-// line and column of the value. Handles array indices via bracket notation
-// (e.g., "models.providers.foo.models[0].id").
 
 interface SourcePosition {
   startLine: number;
@@ -66,8 +19,6 @@ function findPathPosition(text: string, dottedPath: string): SourcePosition | nu
     .split('.')
     .filter(Boolean);
 
-  // Walk the text character by character, tracking our depth in the JSON tree
-  // and matching against the path segments. This avoids needing a full AST parser.
   let pos = 0;
   const lines = text.split('\n');
 
@@ -75,28 +26,23 @@ function findPathPosition(text: string, dottedPath: string): SourcePosition | nu
     let remaining = offset;
     for (let i = 0; i < lines.length; i++) {
       if (remaining <= lines[i].length) {
-        return { line: i + 1, col: remaining + 1 }; // 1-indexed
+        return { line: i + 1, col: remaining + 1 };
       }
-      remaining -= lines[i].length + 1; // +1 for the \n
+      remaining -= lines[i].length + 1;
     }
     return { line: lines.length, col: 1 };
   }
 
-  // Strategy: for each segment, find the key in the text and advance past it.
-  // This is a simplified approach that works for well-formatted JSON.
   for (let si = 0; si < segments.length; si++) {
     const seg = segments[si];
     const isIndex = /^\d+$/.test(seg);
 
     if (isIndex) {
-      // Find the Nth element in the current array
       const idx = parseInt(seg, 10);
-      // Skip to opening [
       const bracketPos = text.indexOf('[', pos);
       if (bracketPos === -1) return null;
       pos = bracketPos + 1;
 
-      // Skip through idx elements (counting commas at the same nesting depth)
       let count = 0;
       let depth = 0;
       while (pos < text.length && count < idx) {
@@ -105,7 +51,6 @@ function findPathPosition(text: string, dottedPath: string): SourcePosition | nu
         else if (ch === '}' || ch === ']') depth--;
         else if (ch === ',' && depth === 0) count++;
         else if (ch === '"') {
-          // Skip string content
           pos++;
           while (pos < text.length && text[pos] !== '"') {
             if (text[pos] === '\\') pos++;
@@ -114,9 +59,7 @@ function findPathPosition(text: string, dottedPath: string): SourcePosition | nu
         }
         pos++;
       }
-      // pos now points to the start area of the target element
     } else {
-      // Find "key": in the text, at the current nesting level
       const needle = `"${seg}"`;
       let searchFrom = pos;
       let found = false;
@@ -125,11 +68,10 @@ function findPathPosition(text: string, dottedPath: string): SourcePosition | nu
         const keyPos = text.indexOf(needle, searchFrom);
         if (keyPos === -1) break;
 
-        // Check that this key is followed by a colon (allowing whitespace)
         let afterKey = keyPos + needle.length;
         while (afterKey < text.length && /\s/.test(text[afterKey])) afterKey++;
         if (text[afterKey] === ':') {
-          pos = afterKey + 1; // past the colon
+          pos = afterKey + 1;
           found = true;
           break;
         }
@@ -140,12 +82,10 @@ function findPathPosition(text: string, dottedPath: string): SourcePosition | nu
     }
   }
 
-  // Skip whitespace after the final colon/position to find the value start
   while (pos < text.length && /\s/.test(text[pos])) pos++;
 
   const start = offsetToPosition(pos);
 
-  // Find the end of the value (scan to the next comma, closing brace, or end of value)
   let depth = 0;
   let endPos = pos;
   while (endPos < text.length) {
@@ -156,13 +96,12 @@ function findPathPosition(text: string, dottedPath: string): SourcePosition | nu
       depth--;
     } else if (ch === ',' && depth === 0) break;
     else if (ch === '"' && depth === 0) {
-      // String value — skip to end of string
       endPos++;
       while (endPos < text.length && text[endPos] !== '"') {
         if (text[endPos] === '\\') endPos++;
         endPos++;
       }
-      endPos++; // past closing quote
+      endPos++;
       break;
     }
     endPos++;
@@ -178,20 +117,15 @@ function findPathPosition(text: string, dottedPath: string): SourcePosition | nu
   };
 }
 
-// Find the position of a key name itself (for "unrecognized key" errors)
 function findKeyPosition(text: string, dottedPath: string): SourcePosition | null {
-  // For unrecognized keys, we want to highlight the key, not the value.
-  // Use the parent path to navigate, then find the last segment as a key.
   const segments = dottedPath.split('.');
   const keyName = segments[segments.length - 1];
   const parentPath = segments.slice(0, -1).join('.');
 
-  // Navigate to the parent object first
   let searchFrom = 0;
   if (parentPath) {
     const parentPos = findPathPosition(text, parentPath);
     if (!parentPos) return null;
-    // Convert parent position back to an offset (approximate)
     let offset = 0;
     const lines = text.split('\n');
     for (let i = 0; i < parentPos.startLine - 1; i++) {
@@ -201,7 +135,6 @@ function findKeyPosition(text: string, dottedPath: string): SourcePosition | nul
     searchFrom = offset;
   }
 
-  // Find the key in the text from searchFrom
   const needle = `"${keyName}"`;
   const keyPos = text.indexOf(needle, searchFrom);
   if (keyPos === -1) return null;
@@ -229,40 +162,82 @@ function findKeyPosition(text: string, dottedPath: string): SourcePosition | nul
   };
 }
 
-// ── Validation API call ───────────────────────────────────────────────────────
+// ── Zod issue → Monaco marker mapping ─────────────────────────────────────────
 
-const VALIDATOR_BASE_URL =
-  process.env.NEXT_PUBLIC_OPENCLAW_VALIDATOR_URL ?? 'https://openclaw-config-validator.kilosessions.workers.dev';
+interface ZodIssue {
+  path: (string | number)[];
+  code: string;
+  message: string;
+  keys?: string[];      // present on unrecognized_keys
+  options?: string[];    // present on invalid_enum_value / invalid_union
+  expected?: string;
+  received?: string;
+}
 
-async function validateConfig(
-  config: unknown,
-  version: string
-): Promise<ValidateResponse> {
-  const redacted = redactConfig(config);
-  const res = await fetch(`${VALIDATOR_BASE_URL}/v/${version}/api/validate`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ config: redacted }),
-  });
-  if (!res.ok) {
-    throw new Error(`Validation request failed: ${res.status}`);
+/**
+ * Convert a Zod issue's path array to a dotted string.
+ * For "unrecognized_keys" issues, appends each unrecognized key to the path
+ * so markers highlight the specific bad keys.
+ */
+function zodIssueToMarkers(
+  issue: ZodIssue,
+  jsonText: string,
+  monaco: typeof import('monaco-editor'),
+): MonacoEditor.IMarkerData[] {
+  const basePath = issue.path.map(String).join('.');
+
+  // Unrecognized keys: one marker per key
+  if (issue.code === 'unrecognized_keys' && issue.keys?.length) {
+    return issue.keys.flatMap((key) => {
+      const fullPath = basePath ? `${basePath}.${key}` : key;
+      const position = findKeyPosition(jsonText, fullPath);
+      if (!position) return [];
+      return [{
+        severity: monaco.MarkerSeverity.Warning,
+        message: `Unrecognized key: "${key}"\n(will be ignored)`,
+        startLineNumber: position.startLine,
+        startColumn: position.startCol,
+        endLineNumber: position.endLine,
+        endColumn: position.endCol,
+        source: 'openclaw-config-validator',
+      }];
+    });
   }
-  return res.json();
+
+  // All other issues: marker on the value
+  const dottedPath = basePath || '(root)';
+  const position = findPathPosition(jsonText, dottedPath);
+  if (!position) return [];
+
+  let message = issue.message;
+  if (issue.options?.length) {
+    message += `\nAllowed: ${issue.options.join(', ')}`;
+  }
+
+  return [{
+    severity: monaco.MarkerSeverity.Error,
+    message,
+    startLineNumber: position.startLine,
+    startColumn: position.startCol,
+    endLineNumber: position.endLine,
+    endColumn: position.endCol,
+    source: 'openclaw-config-validator',
+  }];
 }
 
 // ── Main hook ─────────────────────────────────────────────────────────────────
 
 /**
- * Debounced config validation for a Monaco editor showing openclaw.json.
+ * Client-side config validation for a Monaco editor showing openclaw.json.
  *
- * Call `triggerValidation(jsonText)` whenever the editor content changes.
- * The hook debounces, parses JSON, calls the validator, and sets Monaco
- * markers on the editor model.
+ * Loads the Zod schema for the given openclaw version (code-split per version),
+ * then runs safeParse() entirely in the browser — no network calls, no
+ * redaction needed, no false positives.
  *
  * @param editorRef - ref to the Monaco editor instance (from onMount)
  * @param monacoRef - ref to the Monaco module (from onMount)
- * @param openclawVersion - the openclaw version to validate against (e.g. "2026.4.2")
- * @param enabled - whether validation is active (set to true only for openclaw.json)
+ * @param openclawVersion - the openclaw version to validate against
+ * @param enabled - whether validation is active (true only for openclaw.json)
  */
 export function useOpenclawConfigValidation(
   editorRef: React.MutableRefObject<MonacoEditor.IStandaloneCodeEditor | null>,
@@ -271,14 +246,33 @@ export function useOpenclawConfigValidation(
   enabled: boolean
 ) {
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const abortRef = useRef<AbortController | null>(null);
+  const schemaRef = useRef<OpenClawSchemaModule | null>(null);
   const disposableRef = useRef<IDisposable | null>(null);
+
+  // Load the schema when version changes
+  useEffect(() => {
+    if (!enabled || !openclawVersion) return;
+    if (!isVersionSupported(openclawVersion)) {
+      console.warn(`No config schema available for openclaw ${openclawVersion}`);
+      return;
+    }
+
+    let cancelled = false;
+    loadSchema(openclawVersion).then((mod) => {
+      if (!cancelled && mod) {
+        schemaRef.current = mod;
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [enabled, openclawVersion]);
 
   // Clean up on unmount
   useEffect(() => {
     return () => {
       if (timerRef.current) clearTimeout(timerRef.current);
-      abortRef.current?.abort();
       disposableRef.current?.dispose();
     };
   }, []);
@@ -287,13 +281,12 @@ export function useOpenclawConfigValidation(
     (jsonText: string) => {
       if (!enabled || !openclawVersion || !editorRef.current || !monacoRef.current) return;
 
-      // Debounce: clear any pending validation
       if (timerRef.current) clearTimeout(timerRef.current);
-      abortRef.current?.abort();
 
-      timerRef.current = setTimeout(async () => {
+      timerRef.current = setTimeout(() => {
         const editor = editorRef.current;
         const monaco = monacoRef.current;
+        const schema = schemaRef.current;
         if (!editor || !monaco) return;
 
         // Parse the JSON first
@@ -301,62 +294,31 @@ export function useOpenclawConfigValidation(
         try {
           parsed = JSON.parse(jsonText);
         } catch {
-          // JSON syntax errors are already handled by Monaco's built-in JSON validation
+          // JSON syntax errors are handled by Monaco's built-in JSON validation
           return;
         }
 
-        const controller = new AbortController();
-        abortRef.current = controller;
+        // If the schema hasn't loaded yet, skip (it will be triggered on next change)
+        if (!schema) return;
 
-        try {
-          const result = await validateConfig(parsed, openclawVersion);
+        const result = schema.OpenClawSchema.safeParse(parsed);
 
-          // Check if this validation was cancelled
-          if (controller.signal.aborted) return;
+        const model = editor.getModel();
+        if (!model) return;
 
-          const model = editor.getModel();
-          if (!model) return;
-
-          const markers: MonacoEditor.IMarkerData[] = [];
-
-          for (const suggestion of result.suggestions) {
-            const isRemove = suggestion.action === 'remove';
-
-            // For "remove" suggestions, highlight the key; for "set", highlight the value
-            const position = isRemove
-              ? findKeyPosition(jsonText, suggestion.path)
-              : findPathPosition(jsonText, suggestion.path);
-
-            if (!position) continue;
-
-            let message = suggestion.message;
-            if (suggestion.allowedValues?.length) {
-              message += `\nAllowed: ${suggestion.allowedValues.join(', ')}`;
-            }
-            if (isRemove) {
-              message += '\n(unrecognized key — will be ignored)';
-            }
-
-            markers.push({
-              severity: isRemove
-                ? monaco.MarkerSeverity.Warning
-                : monaco.MarkerSeverity.Error,
-              message,
-              startLineNumber: position.startLine,
-              startColumn: position.startCol,
-              endLineNumber: position.endLine,
-              endColumn: position.endCol,
-              source: 'openclaw-config-validator',
-            });
-          }
-
-          monaco.editor.setModelMarkers(model, 'openclaw-config-validator', markers);
-        } catch (err) {
-          if (controller.signal.aborted) return;
-          // Silently ignore network errors — don't block the user
-          console.warn('Config validation failed:', err);
+        if (result.success) {
+          monaco.editor.setModelMarkers(model, 'openclaw-config-validator', []);
+          return;
         }
-      }, 600); // 600ms debounce
+
+        // Map Zod issues to Monaco markers
+        const markers: MonacoEditor.IMarkerData[] = [];
+        for (const issue of result.error.issues as ZodIssue[]) {
+          markers.push(...zodIssueToMarkers(issue, jsonText, monaco));
+        }
+
+        monaco.editor.setModelMarkers(model, 'openclaw-config-validator', markers);
+      }, 300); // 300ms debounce — faster than before since there's no network call
     },
     [enabled, openclawVersion, editorRef, monacoRef]
   );
