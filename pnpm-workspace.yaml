@@ -25,6 +25,7 @@ packages:
   - cloudflare-security-auto-analysis
   - kiloclaw
   - kiloclaw/packages/secret-catalog
+  - kiloclaw/packages/openclaw-config-schema
   - cloudflare-gastown
   - cloudflare-gastown/container
   - cloudflare-gmail-push
