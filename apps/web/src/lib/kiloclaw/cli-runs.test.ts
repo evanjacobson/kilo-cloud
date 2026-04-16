@@ -1,7 +1,7 @@
 process.env.KILOCLAW_API_URL ||= 'http://localhost:8795';
 process.env.KILOCLAW_INTERNAL_API_SECRET ||= 'test-secret';
 
-import { describe, expect, it } from '@jest/globals';
+import { beforeEach, describe, expect, it } from '@jest/globals';
 import { db } from '@/lib/drizzle';
 import {
   cancelCliRun,
@@ -9,8 +9,10 @@ import {
   getCliRunInitiatedBy,
   getCliRunStatus,
   markCliRunCancelled,
+  reconcileStaleCliRuns,
   shouldPersistCliRunControllerStatus,
 } from '@/lib/kiloclaw/cli-runs';
+import type { KiloCliRunStatusResponse } from '@/lib/kiloclaw/types';
 import { insertTestUser } from '@/tests/helpers/user.helper';
 import { kiloclaw_cli_runs, kiloclaw_instances } from '@kilocode/db/schema';
 import { eq } from 'drizzle-orm';
@@ -844,5 +846,292 @@ describe('getCliRunInitiatedBy', () => {
 
   it('returns admin when admin id is present', () => {
     expect(getCliRunInitiatedBy({ initiated_by_admin_id: 'admin-user-id' })).toBe('admin');
+  });
+});
+
+describe('reconcileStaleCliRuns', () => {
+  const stale = () => new Date(Date.now() - 31 * 60 * 1000).toISOString();
+  const fresh = () => new Date(Date.now() - 5 * 60 * 1000).toISOString();
+
+  // The cron helper scans every row in the table, but Jest workers share a
+  // Postgres instance and other tests leave stale 'running' rows behind. Mark
+  // any pre-existing stale running rows as 'failed' so each test starts with a
+  // clean view that contains only the rows it inserts itself.
+  beforeEach(async () => {
+    await db
+      .update(kiloclaw_cli_runs)
+      .set({ status: 'failed', completed_at: new Date().toISOString() })
+      .where(eq(kiloclaw_cli_runs.status, 'running'));
+  });
+
+  const stubByUser = (
+    responses: Record<string, KiloCliRunStatusResponse | (() => Promise<never>)>
+  ) => {
+    return async (userId: string) => {
+      const entry = responses[userId];
+      if (!entry) throw new Error(`No stub configured for user ${userId}`);
+      if (typeof entry === 'function') return entry();
+      return entry;
+    };
+  };
+
+  it('returns zeros when no running rows exist', async () => {
+    await expect(
+      reconcileStaleCliRuns({
+        staleAfterMinutes: 30,
+        maxRows: 50,
+        getControllerStatus: async () => {
+          throw new Error('should not be called');
+        },
+      })
+    ).resolves.toEqual({ scanned: 0, reconciled: 0, errors: 0 });
+  });
+
+  it('ignores running rows younger than the staleness threshold', async () => {
+    const user = await insertTestUser();
+    const instanceId = await createTestInstance(user.id);
+    await createCliRun({
+      userId: user.id,
+      instanceId,
+      prompt: 'fresh run',
+      startedAt: fresh(),
+      initiatedByAdminId: null,
+    });
+
+    const getControllerStatus = jest.fn();
+
+    await expect(
+      reconcileStaleCliRuns({
+        staleAfterMinutes: 30,
+        maxRows: 50,
+        getControllerStatus: getControllerStatus as unknown as (
+          userId: string,
+          workerInstanceId: string | undefined
+        ) => Promise<KiloCliRunStatusResponse>,
+      })
+    ).resolves.toEqual({ scanned: 0, reconciled: 0, errors: 0 });
+
+    expect(getControllerStatus).not.toHaveBeenCalled();
+  });
+
+  it('ignores rows already in a terminal state', async () => {
+    const user = await insertTestUser();
+    const instanceId = await createTestInstance(user.id);
+    const runId = await createCliRun({
+      userId: user.id,
+      instanceId,
+      prompt: 'old terminal run',
+      startedAt: stale(),
+      initiatedByAdminId: null,
+    });
+    await db
+      .update(kiloclaw_cli_runs)
+      .set({ status: 'completed', completed_at: new Date().toISOString() })
+      .where(eq(kiloclaw_cli_runs.id, runId));
+
+    const getControllerStatus = jest.fn();
+
+    await expect(
+      reconcileStaleCliRuns({
+        staleAfterMinutes: 30,
+        maxRows: 50,
+        getControllerStatus: getControllerStatus as unknown as (
+          userId: string,
+          workerInstanceId: string | undefined
+        ) => Promise<KiloCliRunStatusResponse>,
+      })
+    ).resolves.toEqual({ scanned: 0, reconciled: 0, errors: 0 });
+
+    expect(getControllerStatus).not.toHaveBeenCalled();
+  });
+
+  it('reconciles a stale row whose controller reports hasRun: false', async () => {
+    const user = await insertTestUser();
+    const instanceId = await createTestInstance(user.id);
+    const runId = await createCliRun({
+      userId: user.id,
+      instanceId,
+      prompt: 'abandoned run',
+      startedAt: stale(),
+      initiatedByAdminId: null,
+    });
+
+    const result = await reconcileStaleCliRuns({
+      staleAfterMinutes: 30,
+      maxRows: 50,
+      getControllerStatus: stubByUser({
+        [user.id]: {
+          hasRun: false,
+          status: null,
+          output: null,
+          exitCode: null,
+          startedAt: null,
+          completedAt: null,
+          prompt: null,
+        },
+      }),
+    });
+
+    expect(result).toEqual({ scanned: 1, reconciled: 1, errors: 0 });
+
+    const row = await getRunRow(runId);
+    expect(row.status).toBe('failed');
+    expect(row.output).toBe(
+      '[run state unavailable: controller no longer has an active CLI run for this record]'
+    );
+    expect(row.completed_at).not.toBeNull();
+  });
+
+  it('reconciles a stale row whose controller reports a terminal completed status', async () => {
+    const user = await insertTestUser();
+    const instanceId = await createTestInstance(user.id);
+    const startedAt = stale();
+    const runId = await createCliRun({
+      userId: user.id,
+      instanceId,
+      prompt: 'completed run discovered by cron',
+      startedAt,
+      initiatedByAdminId: null,
+    });
+
+    const result = await reconcileStaleCliRuns({
+      staleAfterMinutes: 30,
+      maxRows: 50,
+      getControllerStatus: stubByUser({
+        [user.id]: {
+          hasRun: true,
+          status: 'completed',
+          output: 'final output from controller',
+          exitCode: 0,
+          startedAt,
+          completedAt: '2026-04-12T12:01:00.000Z',
+          prompt: 'completed run discovered by cron',
+        },
+      }),
+    });
+
+    expect(result).toEqual({ scanned: 1, reconciled: 1, errors: 0 });
+
+    const row = await getRunRow(runId);
+    expect(row.status).toBe('completed');
+    expect(row.output).toBe('final output from controller');
+    expect(row.exit_code).toBe(0);
+    expect(row.completed_at).toBe('2026-04-12T12:01:00.000Z');
+  });
+
+  it('leaves the row running and does not count as reconciled when controller confirms it is live', async () => {
+    const user = await insertTestUser();
+    const instanceId = await createTestInstance(user.id);
+    const startedAt = stale();
+    const runId = await createCliRun({
+      userId: user.id,
+      instanceId,
+      prompt: 'genuinely long-running run',
+      startedAt,
+      initiatedByAdminId: null,
+    });
+
+    const result = await reconcileStaleCliRuns({
+      staleAfterMinutes: 30,
+      maxRows: 50,
+      getControllerStatus: stubByUser({
+        [user.id]: {
+          hasRun: true,
+          status: 'running',
+          output: 'partial',
+          exitCode: null,
+          startedAt,
+          completedAt: null,
+          prompt: 'genuinely long-running run',
+        },
+      }),
+    });
+
+    expect(result).toEqual({ scanned: 1, reconciled: 0, errors: 0 });
+
+    const row = await getRunRow(runId);
+    expect(row.status).toBe('running');
+    expect(row.completed_at).toBeNull();
+  });
+
+  it('respects maxRows — only processes up to the limit', async () => {
+    const users = await Promise.all([insertTestUser(), insertTestUser(), insertTestUser()]);
+    const stubs: Record<string, KiloCliRunStatusResponse> = {};
+    for (const user of users) {
+      const instanceId = await createTestInstance(user.id);
+      await createCliRun({
+        userId: user.id,
+        instanceId,
+        prompt: `stale run for ${user.id}`,
+        startedAt: stale(),
+        initiatedByAdminId: null,
+      });
+      stubs[user.id] = {
+        hasRun: false,
+        status: null,
+        output: null,
+        exitCode: null,
+        startedAt: null,
+        completedAt: null,
+        prompt: null,
+      };
+    }
+
+    const result = await reconcileStaleCliRuns({
+      staleAfterMinutes: 30,
+      maxRows: 2,
+      getControllerStatus: stubByUser(stubs),
+    });
+
+    expect(result.scanned).toBe(2);
+    expect(result.reconciled).toBe(2);
+    expect(result.errors).toBe(0);
+  });
+
+  it('isolates errors — one rejected row does not block the others', async () => {
+    const boomUser = await insertTestUser();
+    const okUser = await insertTestUser();
+    const boomInstance = await createTestInstance(boomUser.id);
+    const okInstance = await createTestInstance(okUser.id);
+
+    const boomRunId = await createCliRun({
+      userId: boomUser.id,
+      instanceId: boomInstance,
+      prompt: 'controller throws',
+      startedAt: stale(),
+      initiatedByAdminId: null,
+    });
+    const okRunId = await createCliRun({
+      userId: okUser.id,
+      instanceId: okInstance,
+      prompt: 'controller returns hasRun: false',
+      startedAt: stale(),
+      initiatedByAdminId: null,
+    });
+
+    const result = await reconcileStaleCliRuns({
+      staleAfterMinutes: 30,
+      maxRows: 50,
+      getControllerStatus: stubByUser({
+        [boomUser.id]: () => Promise.reject(new Error('worker unreachable')),
+        [okUser.id]: {
+          hasRun: false,
+          status: null,
+          output: null,
+          exitCode: null,
+          startedAt: null,
+          completedAt: null,
+          prompt: null,
+        },
+      }),
+    });
+
+    expect(result).toEqual({ scanned: 2, reconciled: 1, errors: 1 });
+
+    const boomRow = await getRunRow(boomRunId);
+    expect(boomRow.status).toBe('running');
+
+    const okRow = await getRunRow(okRunId);
+    expect(okRow.status).toBe('failed');
   });
 });

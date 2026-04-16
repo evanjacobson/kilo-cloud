@@ -1,5 +1,6 @@
 import { db } from '@/lib/drizzle';
-import { and, eq, isNull, type SQL } from 'drizzle-orm';
+import { and, eq, isNull, sql, type SQL } from 'drizzle-orm';
+import { captureException } from '@sentry/nextjs';
 import { kiloclaw_cli_runs } from '@kilocode/db/schema';
 import { KiloClawInternalClient, KiloClawApiError } from '@/lib/kiloclaw/kiloclaw-internal-client';
 import { resolveWorkerInstanceId } from '@/lib/kiloclaw/instance-registry';
@@ -451,4 +452,78 @@ export function shouldPersistCliRunControllerStatus(
   }
 
   return isControllerStatusForRun(row, controllerStatus);
+}
+
+export type ReconcileStaleCliRunsParams = {
+  staleAfterMinutes: number;
+  maxRows: number;
+  getControllerStatus?: (
+    userId: string,
+    workerInstanceId: string | undefined
+  ) => Promise<KiloCliRunStatusResponse>;
+};
+
+export type ReconcileStaleCliRunsResult = {
+  scanned: number;
+  reconciled: number;
+  errors: number;
+};
+
+/**
+ * Reconcile CLI run rows that have been stuck in 'running' past the staleness
+ * threshold. Delegates each row to {@link getCliRunStatus}, which handles the
+ * controller-evicted, superseded, and terminal-state branches and persists via
+ * {@link persistCliRunControllerStatus}.
+ *
+ * Per-row failures are captured to Sentry and do not block the rest of the
+ * batch. Rows the controller still reports as 'running' are counted as scanned
+ * but not reconciled — the run is genuinely live, not a ghost.
+ */
+export async function reconcileStaleCliRuns(
+  params: ReconcileStaleCliRunsParams
+): Promise<ReconcileStaleCliRunsResult> {
+  const staleRows = await db
+    .select({
+      id: kiloclaw_cli_runs.id,
+      user_id: kiloclaw_cli_runs.user_id,
+      instance_id: kiloclaw_cli_runs.instance_id,
+    })
+    .from(kiloclaw_cli_runs)
+    .where(
+      and(
+        eq(kiloclaw_cli_runs.status, 'running'),
+        sql`${kiloclaw_cli_runs.started_at} < now() - make_interval(mins => ${params.staleAfterMinutes})`
+      )
+    )
+    .orderBy(kiloclaw_cli_runs.started_at)
+    .limit(params.maxRows);
+
+  const settled = await Promise.allSettled(
+    staleRows.map(row =>
+      getCliRunStatus({
+        runId: row.id,
+        userId: row.user_id,
+        instanceId: row.instance_id,
+        getControllerStatus: params.getControllerStatus,
+      })
+    )
+  );
+
+  let reconciled = 0;
+  let errors = 0;
+  settled.forEach((result, index) => {
+    if (result.status === 'rejected') {
+      errors += 1;
+      captureException(result.reason, {
+        tags: { operation: 'reconcileStaleCliRuns' },
+        extra: { runId: staleRows[index]?.id },
+      });
+      return;
+    }
+    if (result.value.status !== 'running') {
+      reconciled += 1;
+    }
+  });
+
+  return { scanned: staleRows.length, reconciled, errors };
 }
