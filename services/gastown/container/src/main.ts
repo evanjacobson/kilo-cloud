@@ -75,6 +75,7 @@ setInterval(() => {
     });
   } catch (err) {
     log.warn('container.memory_usage_failed', {
+      townId: TOWN_ID,
       error: err instanceof Error ? err.message : String(err),
     });
   }
