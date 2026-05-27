@@ -65,6 +65,25 @@ const FailureReasonMetadata = z.object({
   }),
 });
 
+const BeadWithFailureReasonRow = BeadRecord.extend({
+  failure_reason_metadata: z
+    .string()
+    .nullable()
+    .transform((value, ctx): FailureReason | null => {
+      if (value === null) return null;
+
+      let metadata: unknown;
+      try {
+        metadata = JSON.parse(value);
+      } catch {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Invalid JSON in metadata' });
+        return null;
+      }
+
+      return extractFailureReason(metadata);
+    }),
+});
+
 function generateId(): string {
   return crypto.randomUUID();
 }
@@ -274,7 +293,7 @@ export function listBeads(sql: SqlStorage, filter: BeadFilter): Bead[] {
   return BeadRecord.array().parse(rows);
 }
 
-function extractFailureReason(metadata: Record<string, unknown>): FailureReason | null {
+function extractFailureReason(metadata: unknown): FailureReason | null {
   const parsed = FailureReasonMetadata.safeParse(metadata);
   return parsed.success ? parsed.data.failure_reason : null;
 }
@@ -321,7 +340,63 @@ export function listBeadsWithFailureReasons(
   sql: SqlStorage,
   filter: BeadFilter
 ): BeadWithFailureReason[] {
-  return listBeads(sql, filter).map(bead => attachFailureReason(sql, bead));
+  const limit = filter.limit ?? 100;
+  const offset = filter.offset ?? 0;
+
+  const rows = BeadWithFailureReasonRow.array().parse([
+    ...query(
+      sql,
+      /* sql */ `
+        SELECT
+          ${beads}.*,
+          failed_bead_events.${bead_events.columns.metadata} AS failure_reason_metadata
+        FROM ${beads}
+        LEFT JOIN (
+          SELECT ${bead_events.columns.bead_id}, ${bead_events.columns.metadata}
+          FROM (
+            SELECT
+              ${bead_events.bead_id},
+              ${bead_events.metadata},
+              ROW_NUMBER() OVER (
+                PARTITION BY ${bead_events.bead_id}
+                ORDER BY ${bead_events.created_at} DESC
+              ) AS row_number
+            FROM ${bead_events}
+            WHERE ${bead_events.event_type} = 'status_changed'
+              AND ${bead_events.new_value} = 'failed'
+          ) failed_bead_events_ranked
+          WHERE failed_bead_events_ranked.row_number = 1
+        ) failed_bead_events
+          ON failed_bead_events.${bead_events.columns.bead_id} = ${beads.bead_id}
+        WHERE (? IS NULL OR ${beads.status} = ?)
+          AND (? IS NULL OR ${beads.type} = ?)
+          AND (? IS NULL OR ${beads.assignee_agent_bead_id} = ?)
+          AND (? IS NULL OR ${beads.parent_bead_id} = ?)
+          AND (? IS NULL OR ${beads.rig_id} = ?)
+        ORDER BY ${beads.created_at} DESC
+        LIMIT ? OFFSET ?
+      `,
+      [
+        filter.status ?? null,
+        filter.status ?? null,
+        filter.type ?? null,
+        filter.type ?? null,
+        filter.assignee_agent_bead_id ?? null,
+        filter.assignee_agent_bead_id ?? null,
+        filter.parent_bead_id ?? null,
+        filter.parent_bead_id ?? null,
+        filter.rig_id ?? null,
+        filter.rig_id ?? null,
+        limit,
+        offset,
+      ]
+    ),
+  ]);
+
+  return rows.map(({ failure_reason_metadata, ...bead }) => ({
+    ...bead,
+    failure_reason: bead.status === 'failed' ? failure_reason_metadata : null,
+  }));
 }
 
 export function updateBeadStatus(

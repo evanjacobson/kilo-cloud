@@ -65,8 +65,12 @@ describe('TownDO', () => {
       }
 
       const failedBead = await town.getBeadWithFailureReason(bead.bead_id);
+      const listedBeads = await town.listBeadsWithFailureReasons({ status: 'failed' });
 
       expect(failedBead?.failure_reason).toEqual(failureReason);
+      expect(listedBeads).toContainEqual(
+        expect.objectContaining({ bead_id: bead.bead_id, failure_reason: failureReason })
+      );
     });
 
     it('should list beads with filters', async () => {
