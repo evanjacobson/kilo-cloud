@@ -6,7 +6,40 @@ export type ChangelogEntry = {
   description: string;
   category: ChangelogCategory;
   deployHint: ChangelogDeployHint;
+  /** The KiloClaw image tag that first included this change, if image-related. */
+  imageTag?: string;
 };
+
+/**
+ * Returns changelog entries the user has missed — all entries newer than
+ * the user's current image tag. Scans newest-first and collects entries
+ * until it hits one whose `imageTag` matches `currentImageTag`.
+ *
+ * Returns an empty array if `currentImageTag` is nullish, equals
+ * `latestImageTag`, or isn't found in the changelog (user is on an
+ * unknown/very old image — the full changelog tab is more appropriate).
+ */
+export function getMissedChangelogEntries(
+  currentImageTag: string | null | undefined,
+  latestImageTag: string | null | undefined
+): ChangelogEntry[] {
+  if (!currentImageTag || !latestImageTag || currentImageTag === latestImageTag) return [];
+
+  const missed: ChangelogEntry[] = [];
+  for (const entry of CHANGELOG_ENTRIES) {
+    // Once we reach an entry belonging to the user's current image, stop —
+    // they already have this change and everything older.
+    if (entry.imageTag === currentImageTag) break;
+    missed.push(entry);
+  }
+
+  // If we never found the current tag, the user is on an image so old that
+  // it predates all tagged entries. Return nothing rather than dumping the
+  // entire changelog into a banner.
+  if (missed.length === CHANGELOG_ENTRIES.length) return [];
+
+  return missed;
+}
 
 // Newest entries first. Developers add new entries to the top of this array.
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [

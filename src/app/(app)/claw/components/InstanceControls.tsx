@@ -33,6 +33,7 @@ import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Label } from '@/components/ui/label';
 import type { useKiloClawMutations } from '@/hooks/useKiloClaw';
 import { useClawUpdateAvailable } from '../hooks/useClawUpdateAvailable';
+import { getMissedChangelogEntries } from './changelog-data';
 import { ConfirmActionDialog } from './ConfirmActionDialog';
 import { RunDoctorDialog } from './RunDoctorDialog';
 import { StartKiloCliRunDialog } from './StartKiloCliRunDialog';
@@ -108,6 +109,14 @@ export function InstanceControls({
   }, [dismissKey]);
 
   const showUpgradeBanner = updateAvailable && !isDismissedInStorage && !manuallyDismissed;
+
+  const MAX_BANNER_CHANGES = 6;
+  const missedChanges = useMemo(
+    () => getMissedChangelogEntries(status.trackedImageTag, latestVersion?.imageTag),
+    [status.trackedImageTag, latestVersion?.imageTag]
+  );
+  const visibleChanges = missedChanges.slice(0, MAX_BANNER_CHANGES);
+  const hiddenChangeCount = missedChanges.length - visibleChanges.length;
 
   const handleSaveName = () => {
     const trimmed = nameValue.trim();
@@ -215,9 +224,24 @@ export function InstanceControls({
                 ? `A newer OpenClaw version (${latestAvailableVersion}) is available`
                 : `A newer image (${latestVersion?.imageTag ?? 'unknown'}) is available`}
             </Banner.Title>
-            <Banner.Description>
-              Upgrade your instance to get the latest features and fixes.
-            </Banner.Description>
+            {visibleChanges.length > 0 ? (
+              <Banner.Description>
+                <ul className="mt-1 list-disc space-y-0.5 pl-4 text-xs">
+                  {visibleChanges.map((entry, i) => (
+                    <li key={i}>{entry.description}</li>
+                  ))}
+                </ul>
+                {hiddenChangeCount > 0 && (
+                  <p className="mt-1 text-xs opacity-80">
+                    and {hiddenChangeCount} more — see the Changelog tab for details.
+                  </p>
+                )}
+              </Banner.Description>
+            ) : (
+              <Banner.Description>
+                Upgrade your instance to get the latest features and fixes.
+              </Banner.Description>
+            )}
           </Banner.Content>
           <Banner.Button
             className="text-white"

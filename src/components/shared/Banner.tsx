@@ -97,7 +97,7 @@ function BannerDescription({
   className?: string;
 }) {
   return (
-    <p className={cn('text-muted-foreground mt-0.5 text-sm sm:mt-0', className)}>{children}</p>
+    <div className={cn('text-muted-foreground mt-0.5 text-sm sm:mt-0', className)}>{children}</div>
   );
 }
 
