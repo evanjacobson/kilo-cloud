@@ -33,6 +33,7 @@ import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Label } from '@/components/ui/label';
 import type { useKiloClawMutations } from '@/hooks/useKiloClaw';
 import { useClawUpdateAvailable } from '../hooks/useClawUpdateAvailable';
+import { useClawBugBanner } from '../hooks/useClawHooks';
 import { ConfirmActionDialog } from './ConfirmActionDialog';
 import { RunDoctorDialog } from './RunDoctorDialog';
 import { StartKiloCliRunDialog } from './StartKiloCliRunDialog';
@@ -77,6 +78,8 @@ export function InstanceControls({
   const [nameValue, setNameValue] = useState('');
   const [doctorOpen, setDoctorOpen] = useState(false);
   const [kiloRunOpen, setKiloRunOpen] = useState(false);
+  const [kiloRunAutoStart, setKiloRunAutoStart] = useState(false);
+  const [kiloRunInitialPrompt, setKiloRunInitialPrompt] = useState<string | undefined>();
   const [confirmRestart, setConfirmRestart] = useState(false);
   const [confirmRedeploy, setConfirmRedeploy] = useState(false);
   const [redeployMode, setRedeployMode] = useState<'redeploy' | 'upgrade'>('redeploy');
@@ -109,6 +112,34 @@ export function InstanceControls({
   }, [dismissKey]);
 
   const showUpgradeBanner = updateAvailable && !isDismissedInStorage && !manuallyDismissed;
+
+  // ── Bug-fix banner (targets a specific image tag) ──────────────
+  const { banner: bugBanner } = useClawBugBanner(
+    status.trackedImageTag,
+    status.imageTagHistory ?? []
+  );
+  const bugBannerDismissKey = `claw-bug-banner-dismissed:${bugBanner?.targetImageTag ?? ''}`;
+
+  const isBugBannerDismissedInStorage = useMemo(() => {
+    if (typeof window === 'undefined' || !bugBanner) return false;
+    const raw = localStorage.getItem(bugBannerDismissKey);
+    if (!raw) return false;
+    return Date.now() - Number(raw) < TWENTY_FOUR_HOURS_MS;
+  }, [bugBannerDismissKey, bugBanner]);
+
+  const [bugBannerManuallyDismissed, setBugBannerManuallyDismissed] = useState(false);
+
+  useEffect(() => {
+    setBugBannerManuallyDismissed(false);
+  }, [bugBannerDismissKey]);
+
+  const dismissBugBanner = useCallback(() => {
+    localStorage.setItem(bugBannerDismissKey, String(Date.now()));
+    setBugBannerManuallyDismissed(true);
+  }, [bugBannerDismissKey]);
+
+  const showBugBanner =
+    !!bugBanner && !isBugBannerDismissedInStorage && !bugBannerManuallyDismissed;
 
   const handleSaveName = () => {
     const trimmed = nameValue.trim();
@@ -205,6 +236,39 @@ export function InstanceControls({
           </Badge>
         </div>
       </div>
+      {showBugBanner && (
+        <Banner color="red" className="mb-4">
+          <Banner.Icon>
+            <Terminal />
+          </Banner.Icon>
+          <Banner.Content>
+            <Banner.Title>{bugBanner.title}</Banner.Title>
+            <Banner.Description>{bugBanner.description}</Banner.Description>
+          </Banner.Content>
+          <Banner.Button
+            className="text-white"
+            onClick={() => {
+              posthog?.capture('claw_bug_banner_fix_clicked', {
+                target_image: bugBanner.targetImageTag,
+              });
+              setKiloRunInitialPrompt(bugBanner.cliPrompt);
+              setKiloRunAutoStart(true);
+              setKiloRunOpen(true);
+            }}
+          >
+            <Terminal className="h-4 w-4" />
+            Fix with Kilo CLI
+          </Banner.Button>
+          <button
+            type="button"
+            onClick={dismissBugBanner}
+            className="text-red-400/60 hover:text-red-400 transition-colors"
+            aria-label="Dismiss bug fix banner"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </Banner>
+      )}
       {showUpgradeBanner && (
         <Banner color="amber" className="mb-4">
           <Banner.Icon>
@@ -341,6 +405,8 @@ export function InstanceControls({
           disabled={!isRunning || isDestroying || isStarting || isRestarting || isRecovering}
           onClick={() => {
             posthog?.capture('claw_kilo_run_clicked', { instance_status: status.status });
+            setKiloRunInitialPrompt(undefined);
+            setKiloRunAutoStart(false);
             setKiloRunOpen(true);
           }}
         >
@@ -475,6 +541,8 @@ export function InstanceControls({
         open={kiloRunOpen}
         onOpenChange={setKiloRunOpen}
         machineStatus={status.status}
+        initialPrompt={kiloRunInitialPrompt}
+        autoStart={kiloRunAutoStart}
       />
     </div>
   );

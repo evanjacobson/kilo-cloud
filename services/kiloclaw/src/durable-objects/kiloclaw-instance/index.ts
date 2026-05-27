@@ -385,11 +385,19 @@ export class KiloClawInstance extends DurableObject<KiloClawEnv> {
       machineSize: config.machineSize ?? this.s.machineSize ?? null,
     } satisfies Partial<PersistedState>;
 
+    if (this.s.trackedImageTag) {
+      this.s.imageTagHistory = [
+        ...this.s.imageTagHistory,
+        { imageTag: this.s.trackedImageTag, installedAt: Date.now() },
+      ];
+    }
+
     const versionFields = {
       openclawVersion: this.s.openclawVersion,
       imageVariant: this.s.imageVariant,
       trackedImageTag: this.s.trackedImageTag,
       trackedImageDigest: this.s.trackedImageDigest,
+      imageTagHistory: this.s.imageTagHistory,
     };
 
     if (isNew) {
@@ -1448,6 +1456,7 @@ export class KiloClawInstance extends DurableObject<KiloClawEnv> {
     imageVariant: string | null;
     trackedImageTag: string | null;
     trackedImageDigest: string | null;
+    imageTagHistory: Array<{ imageTag: string; installedAt: number }>;
     googleConnected: boolean;
     gmailNotificationsEnabled: boolean;
     execSecurity: string | null;
@@ -1487,6 +1496,7 @@ export class KiloClawInstance extends DurableObject<KiloClawEnv> {
       imageVariant: this.s.imageVariant,
       trackedImageTag: this.s.trackedImageTag,
       trackedImageDigest: this.s.trackedImageDigest,
+      imageTagHistory: this.s.imageTagHistory,
       googleConnected: this.s.googleCredentials !== null,
       gmailNotificationsEnabled: this.s.gmailNotificationsEnabled,
       execSecurity: this.s.execSecurity,
@@ -1546,6 +1556,7 @@ export class KiloClawInstance extends DurableObject<KiloClawEnv> {
     imageVariant: string | null;
     trackedImageTag: string | null;
     trackedImageDigest: string | null;
+    imageTagHistory: Array<{ imageTag: string; installedAt: number }>;
     googleConnected: boolean;
     gmailNotificationsEnabled: boolean;
     pendingDestroyMachineId: string | null;
@@ -1600,6 +1611,7 @@ export class KiloClawInstance extends DurableObject<KiloClawEnv> {
       imageVariant: this.s.imageVariant,
       trackedImageTag: this.s.trackedImageTag,
       trackedImageDigest: this.s.trackedImageDigest,
+      imageTagHistory: this.s.imageTagHistory,
       googleConnected: this.s.googleCredentials !== null,
       gmailNotificationsEnabled: this.s.gmailNotificationsEnabled,
       pendingDestroyMachineId: this.s.pendingDestroyMachineId,
@@ -2116,11 +2128,18 @@ export class KiloClawInstance extends DurableObject<KiloClawEnv> {
           this.s.imageVariant = null;
           this.s.trackedImageDigest = null;
         }
+        if (this.s.trackedImageTag) {
+          this.s.imageTagHistory = [
+            ...this.s.imageTagHistory,
+            { imageTag: this.s.trackedImageTag, installedAt: Date.now() },
+          ];
+        }
         await this.persist({
           openclawVersion: this.s.openclawVersion,
           imageVariant: this.s.imageVariant,
           trackedImageTag: this.s.trackedImageTag,
           trackedImageDigest: this.s.trackedImageDigest,
+          imageTagHistory: this.s.imageTagHistory,
         });
       }
 

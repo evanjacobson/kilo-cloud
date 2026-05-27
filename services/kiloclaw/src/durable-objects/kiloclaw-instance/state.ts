@@ -59,6 +59,7 @@ export async function loadState(ctx: DurableObjectState, s: InstanceMutableState
     s.imageVariant = d.imageVariant;
     s.trackedImageTag = d.trackedImageTag;
     s.trackedImageDigest = d.trackedImageDigest;
+    s.imageTagHistory = d.imageTagHistory;
     s.lastDestroyErrorOp = d.lastDestroyErrorOp;
     s.lastDestroyErrorStatus = d.lastDestroyErrorStatus;
     s.lastDestroyErrorMessage = d.lastDestroyErrorMessage;
@@ -142,6 +143,7 @@ export function resetMutableState(s: InstanceMutableState): void {
   s.imageVariant = null;
   s.trackedImageTag = null;
   s.trackedImageDigest = null;
+  s.imageTagHistory = [];
   s.lastDestroyErrorOp = null;
   s.lastDestroyErrorStatus = null;
   s.lastDestroyErrorMessage = null;
@@ -216,6 +218,7 @@ export function createMutableState(): InstanceMutableState {
     imageVariant: null,
     trackedImageTag: null,
     trackedImageDigest: null,
+    imageTagHistory: [],
     lastDestroyErrorOp: null,
     lastDestroyErrorStatus: null,
     lastDestroyErrorMessage: null,

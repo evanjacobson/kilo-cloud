@@ -151,6 +151,7 @@ export type PlatformStatusResponse = {
   imageVariant: string | null;
   trackedImageTag: string | null;
   trackedImageDigest: string | null;
+  imageTagHistory: Array<{ imageTag: string; installedAt: number }>;
   googleConnected: boolean;
   gmailNotificationsEnabled: boolean;
   execSecurity: string | null;

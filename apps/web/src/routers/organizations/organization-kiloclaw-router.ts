@@ -264,6 +264,7 @@ export const organizationKiloclawRouter = createTRPCRouter({
         imageVariant: null,
         trackedImageTag: null,
         trackedImageDigest: null,
+        imageTagHistory: [],
         googleConnected: false,
         gmailNotificationsEnabled: false,
         execSecurity: null,

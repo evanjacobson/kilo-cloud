@@ -75,6 +75,7 @@ export type InstanceMutableState = {
   imageVariant: string | null;
   trackedImageTag: string | null;
   trackedImageDigest: string | null;
+  imageTagHistory: Array<{ imageTag: string; installedAt: number }>;
   lastDestroyErrorOp: 'machine' | 'volume' | 'recover' | null;
   lastDestroyErrorStatus: number | null;
   lastDestroyErrorMessage: string | null;

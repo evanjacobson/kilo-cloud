@@ -34,19 +34,56 @@ export function StartKiloCliRunDialog({
   open,
   onOpenChange,
   machineStatus,
+  initialPrompt,
+  autoStart,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   machineStatus: PlatformStatusResponse['status'];
+  /** Pre-fill the prompt textarea (e.g. from a bug banner). */
+  initialPrompt?: string;
+  /** When true, automatically submit the prompt as soon as the machine is ready. */
+  autoStart?: boolean;
 }) {
   const router = useRouter();
   const [prompt, setPrompt] = useState('');
   const mutations = useKiloClawMutations();
   const startMutation = mutations.startKiloCliRun;
   const redeployMutation = mutations.restartMachine;
+  const [didAutoStart, setDidAutoStart] = useState(false);
 
   const needsRedeploy = startMutation.isError && isNeedsRedeployError(startMutation.error);
   const machineReady = machineStatus === 'running';
+
+  // Seed the prompt from the banner when the dialog opens with an initialPrompt.
+  useEffect(() => {
+    if (open && initialPrompt) {
+      setPrompt(initialPrompt);
+    }
+  }, [open, initialPrompt]);
+
+  // Auto-start: submit the prompt immediately once the machine is ready.
+  useEffect(() => {
+    if (open && autoStart && machineReady && !didAutoStart && prompt.trim() && !startMutation.isPending) {
+      setDidAutoStart(true);
+      startMutation.mutate(
+        { prompt: prompt.trim() },
+        {
+          onSuccess: data => {
+            onOpenChange(false);
+            router.push(`/claw/kilo-cli-run/${data.id}`);
+          },
+        }
+      );
+    }
+  }, [open, autoStart, machineReady, didAutoStart, prompt, startMutation, onOpenChange, router]);
+
+  // Reset auto-start state when the dialog closes.
+  useEffect(() => {
+    if (!open) {
+      setDidAutoStart(false);
+    }
+  }, [open]);
 
   // Clear stale "needs redeploy" error when the machine status changes away
   // from running (e.g. restarting after a redeploy was dispatched). This

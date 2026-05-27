@@ -388,6 +388,31 @@ export function useClawKiloCliRunHistory(enabled: boolean) {
   return organizationId ? org : personal;
 }
 
+// ── Bug banner ─────────────────────────────────────────────────
+
+export function useClawBugBanner(
+  trackedImageTag: string | null,
+  imageTagHistory: Array<{ imageTag: string }> = []
+) {
+  const trpc = useTRPC();
+
+  const { data: config, isLoading } = useQuery({
+    ...trpc.kiloclaw.getBugBanner.queryOptions(undefined, {
+      staleTime: 5 * 60_000,
+      refetchInterval: 5 * 60_000,
+    }),
+  });
+
+  const matchesCurrent =
+    !!config && !!trackedImageTag && config.targetImageTag === trackedImageTag;
+  const matchesPrevious =
+    !!config &&
+    config.matchMode === 'currentOrPrevious' &&
+    imageTagHistory.some(entry => entry.imageTag === config.targetImageTag);
+
+  return { banner: matchesCurrent || matchesPrevious ? config : null, isLoading };
+}
+
 // ── Service status ──────────────────────────────────────────────
 
 export function useClawServiceDegraded() {

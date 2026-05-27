@@ -58,6 +58,7 @@ import { client as stripe } from '@/lib/stripe-client';
 import { APP_URL } from '@/lib/constants';
 import { getAffiliateAttribution } from '@/lib/affiliate-attribution';
 import { clawAccessProcedure } from '@/lib/kiloclaw/access-gate';
+import { getFeatureFlagPayload } from '@/lib/posthog-feature-flags';
 import {
   getStripePriceIdForClawPlan,
   getStripePriceIdForClawPlanIntro,
@@ -1239,6 +1240,16 @@ async function cancelKiloclawPlanSwitchForRow(params: {
     .where(eq(kiloclaw_subscriptions.id, subscription.id));
 }
 
+const bugBannerSchema = z.object({
+  targetImageTag: z.string(),
+  title: z.string(),
+  description: z.string(),
+  cliPrompt: z.string(),
+  /** 'current' = only show to users currently on this tag.
+   *  'currentOrPrevious' = show to anyone who has ever had this tag installed. */
+  matchMode: z.enum(['current', 'currentOrPrevious']).default('current'),
+});
+
 export const kiloclawRouter = createTRPCRouter({
   getChangelog: baseProcedure.query(() => {
     return CHANGELOG_ENTRIES;
@@ -1246,6 +1257,10 @@ export const kiloclawRouter = createTRPCRouter({
 
   serviceDegraded: baseProcedure.query(async () => {
     return fetchKiloClawServiceDegraded();
+  }),
+
+  getBugBanner: baseProcedure.query(async () => {
+    return (await getFeatureFlagPayload(bugBannerSchema, 'kiloclaw-bug-banner')) ?? null;
   }),
 
   latestVersion: baseProcedure.query(async () => {

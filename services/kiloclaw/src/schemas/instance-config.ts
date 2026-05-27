@@ -209,6 +209,11 @@ export const PersistedStateSchema = z.object({
   imageVariant: z.string().nullable().default(null),
   trackedImageTag: z.string().nullable().default(null),
   trackedImageDigest: z.string().nullable().default(null),
+  // History of image tags this instance has used, with install timestamps.
+  // Appended during provision and restartMachine (upgrade/pin).
+  imageTagHistory: z
+    .array(z.object({ imageTag: z.string(), installedAt: z.number() }))
+    .default([]),
   // Structured last-error from the destroy retry loop, for admin observability.
   lastDestroyErrorOp: z.enum(['machine', 'volume', 'recover']).nullable().default(null),
   lastDestroyErrorStatus: z.number().nullable().default(null),
