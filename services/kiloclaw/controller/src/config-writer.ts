@@ -675,12 +675,16 @@ export function writeBaseConfig(
     }
 
     console.log('Running openclaw onboard to generate fresh config...');
-    // Spread the full process env (needed for PATH, HOME, etc.) with the
-    // config path override. The API key is passed as a CLI flag, not env var.
-    deps.execFileSync('openclaw', [...ONBOARD_FLAGS, '--kilocode-api-key', apiKey], {
-      env: { ...process.env, OPENCLAW_CONFIG_PATH: tmpPath },
-      stdio: 'inherit',
-    });
+    // Spread the full process env (needed for PATH, HOME, etc.) and keep the
+    // API key in env so OpenClaw can persist an env keyRef instead of the literal.
+    deps.execFileSync(
+      'openclaw',
+      [...ONBOARD_FLAGS, '--auth-choice', 'kilocode-api-key', '--secret-input-mode', 'ref'],
+      {
+        env: { ...process.env, KILOCODE_API_KEY: apiKey, OPENCLAW_CONFIG_PATH: tmpPath },
+        stdio: 'inherit',
+      }
+    );
     console.log('Onboard completed, patching config...');
 
     // 4. Patch the fresh onboard config with env-var-derived fields.

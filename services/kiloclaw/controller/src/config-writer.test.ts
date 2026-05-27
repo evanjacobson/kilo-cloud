@@ -1124,8 +1124,15 @@ describe('writeBaseConfig', () => {
     expect(execCalls[0].cmd).toBe('openclaw');
     expect(execCalls[0].args).toContain('onboard');
     expect(execCalls[0].args).toContain('--non-interactive');
-    expect(execCalls[0].args).toContain('--kilocode-api-key');
-    expect(execCalls[0].args).toContain('test-api-key');
+    expect(execCalls[0].args).toContain('--auth-choice');
+    expect(execCalls[0].args[execCalls[0].args.indexOf('--auth-choice') + 1]).toBe(
+      'kilocode-api-key'
+    );
+    expect(execCalls[0].args).toContain('--secret-input-mode');
+    expect(execCalls[0].args[execCalls[0].args.indexOf('--secret-input-mode') + 1]).toBe('ref');
+    expect(execCalls[0].args).not.toContain('--kilocode-api-key');
+    expect(execCalls[0].args).not.toContain('test-api-key');
+    expect(execCalls[0].env?.KILOCODE_API_KEY).toBe('test-api-key');
 
     // OPENCLAW_CONFIG_PATH should point to the temp file
     const configPathEnv = execCalls[0].env?.OPENCLAW_CONFIG_PATH;
