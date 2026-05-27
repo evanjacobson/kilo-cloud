@@ -1,10 +1,10 @@
 import { db } from '@/lib/drizzle';
 import { and, eq, isNull, sql, type SQL } from 'drizzle-orm';
-import { captureException } from '@sentry/nextjs';
 import { kiloclaw_cli_runs } from '@kilocode/db/schema';
 import { KiloClawInternalClient, KiloClawApiError } from '@/lib/kiloclaw/kiloclaw-internal-client';
 import { resolveWorkerInstanceId } from '@/lib/kiloclaw/instance-registry';
 import type { KiloCliRunStatusResponse } from '@/lib/kiloclaw/types';
+import { sentryLogger } from '@/lib/utils.server';
 
 export type CreateCliRunParams = {
   userId: string;
@@ -475,9 +475,10 @@ export type ReconcileStaleCliRunsResult = {
  * controller-evicted, superseded, and terminal-state branches and persists via
  * {@link persistCliRunControllerStatus}.
  *
- * Per-row failures are captured to Sentry and do not block the rest of the
- * batch. Rows the controller still reports as 'running' are counted as scanned
- * but not reconciled — the run is genuinely live, not a ghost.
+ * Per-row failures are logged to Sentry (with the run ID) and don't block the
+ * rest of the batch. Rows the controller still reports as 'running' are
+ * counted as scanned but not reconciled — the run is genuinely live, not a
+ * ghost.
  */
 export async function reconcileStaleCliRuns(
   params: ReconcileStaleCliRunsParams
@@ -512,11 +513,13 @@ export async function reconcileStaleCliRuns(
   let reconciled = 0;
   let errors = 0;
   settled.forEach((result, index) => {
+    const runId = staleRows[index]?.id;
     if (result.status === 'rejected') {
       errors += 1;
-      captureException(result.reason, {
-        tags: { operation: 'reconcileStaleCliRuns' },
-        extra: { runId: staleRows[index]?.id },
+      const message = result.reason instanceof Error ? result.reason.message : 'Unknown error';
+      sentryLogger('cron', 'error')(`reconcileStaleCliRuns failed for run ${runId}: ${message}`, {
+        runId,
+        error: result.reason,
       });
       return;
     }
