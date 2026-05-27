@@ -257,15 +257,26 @@ export async function setupDefaultStreamChatChannel(
  * Send a message to a Stream Chat channel on behalf of a user.
  *
  * Used to programmatically inject messages into a KiloClaw instance's chat
- * channel. The message appears as if the user typed it, so the OpenClaw bot
- * (listening via the openclaw-channel-streamchat plugin) processes and responds.
- *
- * @param apiKey   Stream Chat API key
- * @param apiSecret Stream Chat API secret (used to mint a server JWT)
- * @param channelId Target channel ID, e.g. `default-{sandboxId}`
- * @param userId   The user ID to send the message as (typically the sandboxId)
- * @param text     Plain-text message content
- */
+  * channel. The message appears as if the user typed it, so the OpenClaw bot
+   * (listening via the openclaw-channel-streamchat plugin) processes and responds.
+   *
+   * Attachment note (openclaw ≥ 2026.3.28, PR #55452):
+   * When openclaw fires the `inbound_claim` plugin hook for a message that carries
+   * media, it now passes both:
+   *   - `metadata.mediaPath` / `metadata.mediaType`  — legacy singular fields (PRESERVED)
+   *   - `metadata.mediaPaths` / `metadata.mediaTypes` — new array fields (prefer these)
+   * This function currently sends text-only messages. If attachment support is ever
+   * added here, populate Stream Chat's `attachments` array and prefer the new array
+   * fields in any `inbound_claim` handler. The singular fields are legacy and may be
+   * removed in a future openclaw release.
+   * See: https://github.com/openclaw/openclaw/pull/55452
+   *
+   * @param apiKey   Stream Chat API key
+   * @param apiSecret Stream Chat API secret (used to mint a server JWT)
+   * @param channelId Target channel ID, e.g. `default-{sandboxId}`
+   * @param userId   The user ID to send the message as (typically the sandboxId)
+   * @param text     Plain-text message content
+   */
 export async function sendMessage(
   apiKey: string,
   apiSecret: string,

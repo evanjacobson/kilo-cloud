@@ -37,8 +37,8 @@ function loadDevVars() {
   try {
     const content = fs.readFileSync(devVarsPath, 'utf8');
     for (const line of content.split('\n')) {
-      const match = line.match(/^(\w+)="(.*)"/);
-      if (match) vars[match[1]] = match[2];
+      const match = line.match(/^(\w+)="(.*)"|^(\w+)=(.*)/);
+      if (match) vars[match[1] ?? match[3]] = match[2] ?? match[4];
     }
   } catch {
     console.warn('Could not read .dev.vars — using env overrides or defaults');

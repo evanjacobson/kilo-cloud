@@ -1405,6 +1405,13 @@ platform.get('/stream-chat-credentials', async c => {
 // POST /api/platform/send-chat-message
 // Send a message to a KiloClaw instance's Stream Chat channel as the human user.
 // The OpenClaw bot picks it up and responds as if the user typed it.
+//
+// NO_REPLY note: openclaw 2026.3.28 (fix #13) suppresses JSON control envelopes of
+// the form {"action":"NO_REPLY"} before they reach Stream Chat delivery. KiloClaw
+// never generates these envelopes — prompt templates in cloudflare-webhook-agent-ingest
+// produce plain text only. This assertion must hold: if prompt templates are ever
+// changed to emit structured JSON responses, verify no NO_REPLY envelopes can leak
+// into the message field passed here.
 const SendChatMessageSchema = z.object({
   userId: z.string().min(1),
   instanceId: z.string().uuid().optional(),

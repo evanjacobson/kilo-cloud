@@ -1634,9 +1634,9 @@ export function KiloclawInstanceDetail({ instanceId }: { instanceId: string }) {
                   <span>
                     {formatBytes(data.workerStatus.diskUsedBytes)} used /{' '}
                     {formatBytes(data.workerStatus.diskTotalBytes)} total (
-                    {Math.round(
-                      (data.workerStatus.diskUsedBytes / data.workerStatus.diskTotalBytes) * 100
-                    )}
+                      {Math.round(
+                      ((data.workerStatus.diskUsedBytes / data.workerStatus.diskTotalBytes) * 100) * 10
+                    ) / 10}
                     %)
                   </span>
                 ) : (
