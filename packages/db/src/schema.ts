@@ -519,6 +519,7 @@ export const user_auth_provider = pgTable(
     email: text().notNull(),
     avatar_url: text().notNull(),
 
+    display_name: text(),
     hosted_domain: text(),
     created_at: timestamp({ withTimezone: true, mode: 'string' }).defaultNow().notNull(),
   },
