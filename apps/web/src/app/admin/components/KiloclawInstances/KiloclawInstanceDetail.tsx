@@ -2969,7 +2969,9 @@ export function KiloclawInstanceDetail({ instanceId }: { instanceId: string }) {
           </Card>
         )}
 
-        {isActive && <KiloCliRunCard userId={data.user_id} instanceId={data.id} />}
+        {isActive && (
+          <KiloCliRunCard userId={data.user_id} userEmail={data.user_email} instanceId={data.id} />
+        )}
 
         {/* Volume Reassociation (danger zone) */}
         {isActive &&

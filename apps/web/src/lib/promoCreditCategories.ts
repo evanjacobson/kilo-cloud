@@ -115,6 +115,14 @@ const nonSelfServicePromos: readonly NonSelfServicePromoCreditCategoryConfig[] =
     description: 'Admin bulk credit grant to personal accounts',
     is_idempotent: false,
   },
+  // Admin-initiated KiloClaw Recovery Credit — granted when an admin starts a
+  // CLI recovery run on a user's instance so the user is not billed for the
+  // admin-initiated work.
+  {
+    credit_category: 'admin-initiated-kiloclaw-recovery',
+    description: 'Admin-initiated KiloClaw Recovery Credit',
+    is_idempotent: false,
+  },
   // OSS Sponsorship Program credits
   {
     credit_category: 'oss-sponsorship',

@@ -8,10 +8,21 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { Label } from '@/components/ui/label';
-import { Loader2, Play, RefreshCw, Square, Terminal } from 'lucide-react';
+import { Input } from '@/components/ui/input';
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { AlertTriangle, Loader2, Play, RefreshCw, Square, Terminal } from 'lucide-react';
 import { toast } from 'sonner';
 import { formatDistanceToNow } from 'date-fns';
 import { stripAnsi } from '@/lib/stripAnsi';
+import type { AddCreditRequest } from '@/types/admin';
 
 // Nil UUID used as cache key for disabled queries. react-query requires a stable
 // queryKey even when the query is disabled; a nil UUID avoids colliding with
@@ -96,12 +107,26 @@ function RunOutput({
   );
 }
 
-export function KiloCliRunCard({ userId, instanceId }: { userId: string; instanceId: string }) {
+const RECOVERY_CREDIT_CATEGORY = 'admin-initiated-kiloclaw-recovery';
+const RECOVERY_CREDIT_DESCRIPTION = 'Admin-initiated KiloClaw Recovery Credit';
+
+export function KiloCliRunCard({
+  userId,
+  userEmail,
+  instanceId,
+}: {
+  userId: string;
+  userEmail: string | null;
+  instanceId: string;
+}) {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
   const [prompt, setPrompt] = useState('');
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const [outputOpen, setOutputOpen] = useState(false);
+  const [creditDialogOpen, setCreditDialogOpen] = useState(false);
+  const [creditAmount, setCreditAmount] = useState('');
+  const [isGrantingCredit, setIsGrantingCredit] = useState(false);
 
   const { data: runsData } = useQuery({
     ...trpc.admin.kiloclawInstances.listKiloCliRuns.queryOptions({
@@ -190,7 +215,46 @@ export function KiloCliRunCard({ userId, instanceId }: { userId: string; instanc
   const handleStart = () => {
     const trimmed = prompt.trim();
     if (!trimmed) return;
-    startMutation.mutate({ userId, instanceId, prompt: trimmed });
+    setCreditAmount('');
+    setCreditDialogOpen(true);
+  };
+
+  const parsedCreditAmount = parseFloat(creditAmount);
+  const isCreditAmountValid = Number.isFinite(parsedCreditAmount) && parsedCreditAmount > 0;
+
+  const handleConfirmAndStart = async () => {
+    const trimmedPrompt = prompt.trim();
+    if (!trimmedPrompt || !isCreditAmountValid || !userEmail) return;
+
+    setIsGrantingCredit(true);
+    try {
+      const requestBody: AddCreditRequest = {
+        email: userEmail,
+        amount_usd: parsedCreditAmount,
+        description: RECOVERY_CREDIT_DESCRIPTION,
+        credit_category: RECOVERY_CREDIT_CATEGORY,
+      };
+      const response = await fetch('/admin/api/users/add-credit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(requestBody),
+      });
+      const result = (await response.json()) as { error?: string; message?: string };
+      if (!response.ok) {
+        toast.error(`Failed to grant recovery credit: ${result.error ?? 'Unknown error'}`);
+        return;
+      }
+      toast.success(`Granted $${parsedCreditAmount.toFixed(2)} recovery credit to ${userEmail}`);
+      void queryClient.invalidateQueries({ queryKey: ['admin-user-credit-transactions', userId] });
+      setCreditDialogOpen(false);
+      startMutation.mutate({ userId, instanceId, prompt: trimmedPrompt });
+    } catch (err) {
+      toast.error(
+        `Failed to grant recovery credit: ${err instanceof Error ? err.message : 'Network error'}`
+      );
+    } finally {
+      setIsGrantingCredit(false);
+    }
   };
 
   const handleCancel = () => {
@@ -332,6 +396,60 @@ export function KiloCliRunCard({ userId, instanceId }: { userId: string; instanc
             />
           </div>
         )}
+
+        <Dialog
+          open={creditDialogOpen}
+          onOpenChange={isGrantingCredit ? () => {} : setCreditDialogOpen}
+        >
+          <DialogContent className="sm:max-w-[425px]">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2">
+                <AlertTriangle className="h-5 w-5 text-amber-500" />
+                Grant recovery credit before starting run
+              </DialogTitle>
+              <DialogDescription className="pt-3">
+                This CLI run is billed to the user&apos;s account. Grant a recovery credit so the
+                admin-initiated work isn&apos;t charged to them. The grant is recorded as{' '}
+                <strong>&quot;{RECOVERY_CREDIT_DESCRIPTION}&quot;</strong>.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="space-y-2">
+              <Label htmlFor="recovery-credit-amount" className="text-sm font-medium">
+                Credit amount (USD)
+              </Label>
+              <Input
+                id="recovery-credit-amount"
+                type="number"
+                min="0.01"
+                step="0.01"
+                placeholder="e.g. 5.00"
+                value={creditAmount}
+                onChange={e => setCreditAmount(e.target.value)}
+                disabled={isGrantingCredit}
+                autoFocus
+              />
+              {!userEmail && (
+                <p className="text-destructive text-xs">
+                  Missing user email — cannot grant credits.
+                </p>
+              )}
+            </div>
+            <DialogFooter className="gap-2 sm:gap-0">
+              <DialogClose asChild>
+                <Button variant="secondary" disabled={isGrantingCredit}>
+                  Cancel
+                </Button>
+              </DialogClose>
+              <Button
+                disabled={!isCreditAmountValid || isGrantingCredit || !userEmail}
+                onClick={() => void handleConfirmAndStart()}
+              >
+                {isGrantingCredit && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+                Grant credit and start run
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       </CardContent>
     </Card>
   );
